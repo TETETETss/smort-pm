@@ -12,6 +12,12 @@ body{margin:0;background:#000}
 button,input{font-family:inherit}
 a{color:#C9C3D9;text-decoration:none}a:hover{color:#fff}
 input::placeholder{color:#7D7692}
+.dch{height:auto; padding:9px 16px; border-radius:999px; font-weight:600; font-size:14px; cursor:pointer; border:1px solid rgba(255,255,255,.12); background:transparent; color:#C9C3D9; font-family:Figtree}
+.dch:hover{border-color:rgba(255,255,255,.3); color:#fff}
+.dlk{border:0; background:none; padding:0; color:#C9C3D9; font-size:14px; cursor:pointer; font-family:Figtree}.dlk:hover{color:#fff; text-decoration:underline}
+.dic{width:34px; height:34px; flex:none; border-radius:50%; border:1px solid rgba(255,255,255,.16); background:transparent; color:#C9C3D9; display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:13px}.dic:hover{color:#fff; border-color:rgba(255,255,255,.35)}
+@media(max-width:1100px){[style*="repeat(3,minmax(0,1fr))"]{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:720px){[style*="repeat(3,minmax(0,1fr))"]{grid-template-columns:1fr!important}}
 .tc{transition:transform .2s, border-color .2s}.tc:hover{transform:translateY(-3px); border-color:rgba(255,255,255,.22)!important}
 </style>
 </head>
@@ -66,10 +72,10 @@ input::placeholder{color:#7D7692}
         <button role="tab" onClick="{{tabFollow}}" style="padding:11px 22px; border-radius:999px; border:0; font-weight:700; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:8px; {{followTab}}">Following <span style="font-size:12px; padding:1px 8px; border-radius:999px; background:rgba(127,127,127,.22)">{{followCount}}</span></button>
         <button role="tab" onClick="{{tabTop}}" style="padding:11px 22px; border-radius:999px; border:0; font-weight:700; font-size:13px; cursor:pointer; {{topTab}}">Discover top traders</button>
       </div>
-      <div role="group" aria-label="Period" style="display:flex; gap:4px; padding:4px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1)">
+      <sc-if value="{{isFollow}}" hint-placeholder-val="{{ true }}"><div role="group" aria-label="Period" style="display:flex; gap:4px; padding:4px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1)">
         <button onClick="{{setWeek}}" style="padding:9px 16px; border-radius:999px; border:0; font-weight:600; font-size:13px; cursor:pointer; {{weekStyle}}">Month</button>
         <button onClick="{{setAll}}" style="padding:9px 16px; border-radius:999px; border:0; font-weight:600; font-size:13px; cursor:pointer; {{allStyle}}">Week</button>
-      </div>
+      </div></sc-if>
     </div>
 
     <sc-if value="{{showWhy}}" hint-placeholder-val="{{ false }}">
@@ -86,6 +92,7 @@ input::placeholder{color:#7D7692}
       </div>
     </sc-if>
 
+    <sc-if value="{{isFollow}}" hint-placeholder-val="{{ true }}">
     <div style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; margin-top:24px">
       <sc-for list="{{list}}" as="t" hint-placeholder-count="9">
         <article class="tc" style="border-radius:26px; padding:22px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.08); min-width:0">
@@ -110,6 +117,76 @@ input::placeholder{color:#7D7692}
         </article>
       </sc-for>
     </div>
+    </sc-if>
+
+    <sc-if value="{{isTop}}" hint-placeholder-val="{{ false }}">
+      <p style="margin:22px 0 0; font-family:'JetBrains Mono'; font-size:13px; color:#B9B3CC">{{dLead}}</p>
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px 22px; margin-top:18px">
+        <sc-for list="{{dGroups}}" as="g">
+          <div style="display:flex; align-items:center; gap:6px">
+            <span style="font-family:'JetBrains Mono'; font-size:11px; letter-spacing:.1em; color:#7D7692; margin-right:4px">{{g.label}}</span>
+            <sc-for list="{{g.opts}}" as="o"><button onClick="{{o.click}}" class="dch" style="{{o.style}}">{{o.label}}</button></sc-for>
+          </div>
+        </sc-for>
+        <button onClick="{{dHideF}}" class="dch" style="display:flex; align-items:center; gap:8px; {{dHideFStyle}}"><span style="width:14px; height:14px; border-radius:4px; border:1.5px solid currentColor; display:inline-flex; align-items:center; justify-content:center; font-size:11px; line-height:1">{{dHideFMark}}</span>Hide followed</button>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:16px">
+        <sc-for list="{{dBuckets}}" as="b"><button onClick="{{b.click}}" class="dch" style="padding:9px 16px; {{b.style}}">{{b.label}} <b style="margin-left:6px">{{b.n}}</b></button></sc-for>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:12px">
+        <sc-for list="{{dCats}}" as="b"><button onClick="{{b.click}}" class="dch" style="padding:9px 16px; {{b.style}}">{{b.label}} <b style="margin-left:6px">{{b.n}}</b></button></sc-for>
+      </div>
+      <sc-if value="{{dHidN}}" hint-placeholder-val="{{ 0 }}">
+        <div style="display:flex; align-items:center; gap:18px; margin-top:14px; font-size:14px; color:#8B95A1">
+          <b style="color:#C9C3D9">Hidden · {{dHidN}}</b>
+          <button onClick="{{dHidToggle}}" class="dlk">show / hide</button>
+          <button onClick="{{dHidRestoreAll}}" class="dlk">restore all</button>
+        </div>
+        <sc-if value="{{dHidOpen}}" hint-placeholder-val="{{ false }}">
+          <div style="margin-top:8px; padding:6px 14px; border-radius:14px; background:rgba(255,255,255,.03); border:1px solid rgba(255,255,255,.08)">
+            <sc-for list="{{dHid}}" as="h">
+              <div style="display:flex; align-items:center; gap:12px; padding:8px 0; border-top:1px solid rgba(255,255,255,.05); font-size:13px">
+                <span style="flex:1; color:#fff">{{h.name}}</span><span style="font-family:'JetBrains Mono'; font-size:11px; color:#7D7692">{{h.addr}}</span>
+                <button onClick="{{h.restore}}" class="dlk">restore</button>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+      </sc-if>
+
+      <div style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; margin-top:20px">
+        <sc-for list="{{dList}}" as="t" hint-placeholder-count="9">
+          <article class="tc" style="border-radius:26px; padding:22px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.08); min-width:0">
+            <div style="display:flex; align-items:center; gap:12px">
+              <span style="font-family:'JetBrains Mono'; font-size:13px; color:#7D7692; min-width:22px">{{t.rank}}</span>
+              <a href="{{t.href}}" style="display:flex"><img src="{{t.img}}" data-w="{{t.w}}" alt="" style="width:40px; height:40px; border-radius:50%; object-fit:cover; box-shadow:0 0 0 2px #000, 0 0 0 3px rgba(255,255,255,.18)"></a>
+              <div style="flex:1; min-width:0"><div style="font-weight:700; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis"><a href="{{t.href}}" style="color:#fff">{{t.name}}</a></div><div style="font-family:'JetBrains Mono'; font-size:11px; color:#7D7692; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{t.addr}}</div></div>
+              <button onClick="{{t.toggle}}" style="height:34px; padding:0 13px; border-radius:999px; font-weight:700; font-size:12px; cursor:pointer; {{t.followStyle}}">{{t.followLabel}}</button>
+              <button onClick="{{t.hide}}" title="Hide this trader from Discover" class="dic">✕</button>
+              <a href="{{t.href}}" title="Open trader page" class="dic">↗</a>
+            </div>
+            <div style="display:flex; gap:8px; margin-top:14px">
+              <sc-for list="{{t.cats}}" as="c"><button onClick="{{c.click}}" class="dch" style="padding:6px 13px; font-size:13px; {{c.style}}">{{c.label}}</button></sc-for>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin-top:16px; border-top:1px solid rgba(255,255,255,.08); border-bottom:1px solid rgba(255,255,255,.08)">
+              <sc-for list="{{t.stats}}" as="k">
+                <div style="padding:13px 0 13px {{k.pad}}; {{k.bl}}"><div style="font-family:'JetBrains Mono'; font-size:10px; color:#8A87A0; letter-spacing:.08em">{{k.label}}</div><div style="font-family:'Bricolage Grotesque'; font-weight:800; font-size:21px; margin-top:4px; color:{{k.color}}">{{k.value}}</div></div>
+              </sc-for>
+            </div>
+            <div style="margin-top:18px">
+              <div style="display:flex; justify-content:space-between; font-family:'JetBrains Mono'; font-size:11px; color:#8A87A0; letter-spacing:.06em"><span style="color:#14F195">{{t.wins}} WON</span><span>PREDICTIONS</span><span style="color:#FF8BA0">{{t.losses}} LOST</span></div>
+              <div style="display:flex; height:10px; margin-top:8px; border-radius:999px; overflow:hidden; background:rgba(255,255,255,.06)"><i style="width:{{t.wPct}}%; background:#14F195"></i><i style="width:{{t.lPct}}%; background:#FF5C7A; opacity:.85"></i></div>
+              <div style="display:grid; grid-template-columns:1fr 1fr 1fr; margin-top:18px; gap:8px">
+                <sc-for list="{{t.mini}}" as="m"><div><div style="font-family:'JetBrains Mono'; font-size:10px; color:#7D7692; letter-spacing:.08em">{{m.label}}</div><div style="font-weight:700; font-size:15px; margin-top:3px; color:{{m.color}}">{{m.value}}</div></div></sc-for>
+              </div>
+            </div>
+            <div style="display:flex; justify-content:space-between; margin-top:16px; font-family:'JetBrains Mono'; font-size:12px; color:#8B95A1"><span>{{t.f1}}</span><span>{{t.f2}}</span><span>{{t.f3}}</span></div>
+          </article>
+        </sc-for>
+      </div>
+      <sc-if value="{{dEmpty}}" hint-placeholder-val="{{ false }}"><div style="margin-top:24px; padding:40px; border-radius:24px; border:1px dashed rgba(255,255,255,.15); text-align:center; color:#8B95A1">{{dEmptyMsg}}</div></sc-if>
+      <sc-if value="{{dMore}}" hint-placeholder-val="{{ false }}"><div style="text-align:center; margin-top:22px"><button onClick="{{dShowMore}}" class="dch" style="padding:12px 24px; background:rgba(255,255,255,.06); color:#fff; border:1px solid rgba(255,255,255,.16)">Show more</button></div></sc-if>
+    </sc-if>
     <p style="margin:44px 0 0; font-size:12px; color:#6F6884; text-align:center">{{status}}</p>
   </div>
 </div>
