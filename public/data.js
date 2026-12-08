@@ -125,7 +125,7 @@
     var saved = bm.has(e.eventId);
     var lead = m.yes >= m.no;
     return {
-      id: e.eventId, href: 'battle.html?m=' + encodeURIComponent(m.id), cat: (e.cat || '').toUpperCase(), catName: e.cat, ends: SM.date(m.close), title: title,
+      id: e.eventId, img: m.img || e.img || SM.avatar('', e.eventId, e.title), href: 'battle.html?m=' + encodeURIComponent(m.id), cat: (e.cat || '').toUpperCase(), catName: e.cat, ends: SM.date(m.close), title: title,
       yesN: s.yesN, noN: s.noN, ay: SM.microCents(m.yes), an: SM.microCents(m.no), now: SM.money(Number(e.vol) / 1e6), nowColor: '#fff',
       yesUsd: SM.money(s.yesUsd) + ' · ' + tr(s.yesN), noUsd: tr(s.noN) + ' · ' + SM.money(s.noUsd),
       yesPct: pct + '%', noPct: (100 - pct) + '%',

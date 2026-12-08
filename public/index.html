@@ -131,7 +131,7 @@ a{color:#C9C3D9;text-decoration:none}a:hover{color:#fff}
               <span style="font-family:'JetBrains Mono'; font-size:10px; letter-spacing:.06em; color:#8B95A1">{{c.cat}} · ENDS {{c.ends}}</span>
               <button onClick="{{c.toggle}}" aria-label="Bookmark market" aria-pressed="{{c.saved}}" style="width:32px; height:32px; border-radius:50%; border:1px solid rgba(255,255,255,.12); background:{{c.saveBg}}; color:{{c.saveColor}}; cursor:pointer; display:flex; align-items:center; justify-content:center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12v18l-6-4-6 4z"></path></svg></button>
             </div>
-            <h3 style="margin:8px 0 12px; font-family:Figtree; font-weight:600; font-size:15px; line-height:1.28; letter-spacing:-.01em; min-height:44px">{{c.title}}</h3>
+            <div style="display:flex; gap:12px; align-items:flex-start; margin:10px 0 12px"><img src="{{c.img}}" data-w="{{c.id}}" alt="" style="width:44px; height:44px; flex:none; border-radius:12px; object-fit:cover; background:rgba(255,255,255,.06)"><h3 style="margin:0; font-family:Figtree; font-weight:600; font-size:15px; line-height:1.28; letter-spacing:-.01em; min-height:44px">{{c.title}}</h3></div>
 
             <div style="position:relative; height:178px; margin-top:12px; border-radius:18px; overflow:hidden; background:linear-gradient(90deg, {{c.arena}}), #0A0A0F; border:1px solid rgba(255,255,255,.06)">
               <div style="position:absolute; left:12px; top:10px"><div style="font-family:Figtree; font-weight:700; font-size:14px; color:#14F195">YES</div><div style="font-size:12px; color:#C9C3D9">{{c.yesUsd}}</div></div>

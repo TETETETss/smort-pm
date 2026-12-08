@@ -39,7 +39,7 @@ td{padding:10px 8px;text-align:right;font-size:13px;border-top:1px solid rgba(25
     <section style="margin-top:14px; display:flex; flex-wrap:wrap; gap:20px; align-items:flex-end; justify-content:space-between">
       <div style="flex:1 1 560px; min-width:0">
         <div style="font-family:'JetBrains Mono'; font-size:11px; letter-spacing:.06em; color:#8B95A1">{{mkt.meta}}</div>
-        <h1 style="margin:10px 0 0; font-family:'Bricolage Grotesque'; font-weight:800; font-size:32px; line-height:1.08; letter-spacing:-.03em">{{mkt.title}}</h1>
+        <div style="display:flex; gap:16px; align-items:center; margin-top:10px"><sc-if value="{{mkt.img}}"><img src="{{mkt.img}}" alt="" style="width:64px; height:64px; flex:none; border-radius:16px; object-fit:cover; background:rgba(255,255,255,.06)"></sc-if><h1 style="margin:0; font-family:'Bricolage Grotesque'; font-weight:800; font-size:32px; line-height:1.08; letter-spacing:-.03em">{{mkt.title}}</h1></div>
         <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:8px; font-family:'JetBrains Mono'; font-size:11px; letter-spacing:.04em"><span style="padding:4px 10px; border-radius:999px; border:1px solid {{mkt.badgeBorder}}; color:{{mkt.badgeColor}}">{{mkt.badge}}</span><a href="{{mkt.link}}" target="_blank" rel="noopener" style="padding:4px 10px; border-radius:999px; border:1px solid rgba(255,255,255,.14); color:#C9C3D9">{{mkt.id}} ↗</a></div>
       </div>
       <div style="display:flex; gap:10px">

@@ -207,9 +207,15 @@ async function feed(url) {
   const per = Math.min(+url.searchParams.get('per') || 6, 20);
   const all = [];
   for (let i = 0; i < ws.length; i += 8) {
-    const rs = await Promise.all(ws.slice(i, i + 8).map((w) => get(`${PM}/trades?user=${w}&limit=${per}`, 60).catch(() => null)));
-    rs.forEach((d) => (pmData(d) || []).forEach((x) => all.push({ w: x.proxy_wallet, name: x.name || x.pseudonym, img: x.profile_image || '', side: x.side, outcome: x.outcome, idx: x.outcome_index,
-      title: x.title, slug: x.event_slug, cond: x.condition_id, size: x.size, price: x.price, usd: x.size * x.price, ts: x.timestamp, tx: x.transaction_hash })));
+    // /trades?user= returns nothing right now; /activity works, so read trades from there
+    const rs = await Promise.all(ws.slice(i, i + 8).map((w) => get(`${PM}/activity?user=${w}&limit=${per * 3}&exclude_deposits_withdrawals=true`, 60).then((d) => ({ w, d })).catch(() => null)));
+    rs.forEach((r) => r && (pmData(r.d) || []).forEach((x) => {
+      if (x.type && x.type !== 'TRADE') return;
+      const usd = x.usdc_size != null ? x.usdc_size : (x.size || 0) * (x.price || 0);
+      if (usd < 1) return;
+      all.push({ w: (x.proxy_wallet || r.w).toLowerCase(), name: x.name || x.pseudonym || null, img: x.profile_image || '', side: x.side, outcome: x.outcome, idx: x.outcome_index,
+        title: x.title, slug: x.event_slug, cond: x.condition_id, mimg: x.icon || '', size: x.size, price: x.price, usd, ts: x.timestamp, tx: x.transaction_hash });
+    }));
   }
   all.sort((a, b) => b.ts - a.ts);
   return json({ trades: all.slice(0, 80) }, 60);
