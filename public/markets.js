@@ -30,7 +30,7 @@ class Component extends DCLogic {
     cards.sort(sorter);
     const chips = CATS.map(([label, id]) => ({ label, style: !st.showHidden && st.cat === id ? 'background:#fff; color:#000; border:1px solid #fff' : 'background:transparent; color:#E8ECE4; border:1px solid rgba(255,255,255,.14)',
       pick: () => { this.setState({ cat: id, showHidden: false }); if (!st.data[id]) this.load(id); } }));
-    const trades = (st.feed || []).slice(0, 14).map((t) => {
+    const perW = {}; const trades = (st.feed || []).filter((t) => (perW[t.w] = (perW[t.w] || 0) + 1) <= 2).slice(0, 14).map((t) => {
       const buy = t.side === 'BUY', yes = !/^no$/i.test(t.outcome);
       return { w: t.w, name: SM.name(t.name, t.w), href: 'trader.html?w=' + t.w, market: t.title, side: (t.outcome || '').toUpperCase().slice(0, 12), px: SM.cents(t.price), amt: SM.money(t.usd), ago: SM.ago(t.ts), img: SM.avatar(t.img, t.w, t.name),
         sideStyle: yes ? 'background:rgba(20,241,149,.14); color:#14F195' : 'background:rgba(255,92,122,.14); color:#FF8BA0',
