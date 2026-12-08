@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SMORT.PM — Traders</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+button,input{font-family:inherit}
+a{color:#C9C3D9;text-decoration:none}a:hover{color:#fff}
+input::placeholder{color:#7D7692}
+.tc{transition:transform .2s, border-color .2s}.tc:hover{transform:translateY(-3px); border-color:rgba(255,255,255,.22)!important}
+</style>
+</head>
+<body>
+<template id="dc-template">
+<div style="min-height:2000px; background:radial-gradient(ellipse 70% 25% at 50% 0%, rgba(70,60,255,.2), rgba(0,0,0,0)), #000; color:#F4F1FA; font-family:Figtree, sans-serif">
+  <div style="max-width:1320px; margin:0 auto; padding:24px 40px 80px; box-sizing:border-box">
+
+    <header style="display:flex; align-items:center; justify-content:space-between; gap:24px; flex-wrap:wrap">
+      <a href="index.html" style="display:flex; align-items:center; gap:10px; color:#fff">
+        <span style="width:28px; height:28px; border-radius:8px; background:#fff; display:flex; align-items:center; justify-content:center; font-family:Figtree; font-weight:700; color:#000; font-size:16px">S</span>
+        <span style="font-family:Figtree; font-weight:700; font-size:15px; letter-spacing:.04em">SMORT<span style="color:#7E7A92">.PM</span></span>
+      </a>
+      <nav aria-label="Main" style="display:flex; gap:2px; padding:4px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1)">
+        <a href="index.html" style="padding:8px 18px; border-radius:999px; font-weight:600; font-size:14px">Home</a>
+        <a href="markets.html" style="padding:8px 18px; border-radius:999px; font-weight:600; font-size:14px">Markets</a>
+        <a href="traders.html" style="padding:8px 18px; border-radius:999px; background:#fff; color:#000; font-weight:700; font-size:14px">Traders</a>
+      </nav>
+      <button data-wallet aria-label="Connect wallet" style="height:36px; padding:0 16px; border-radius:999px; border:1px solid rgba(255,255,255,.14); background:rgba(255,255,255,.06); color:#fff; font-weight:600; font-size:13px; display:flex; align-items:center; gap:8px; cursor:pointer"><span data-wallet-dot style="display:none; width:8px; height:8px; border-radius:50%; background:#14F195"></span><span data-wallet-label>Connect</span></button>
+    </header>
+
+    <section style="margin-top:48px">
+      <div style="font-family:'JetBrains Mono'; font-size:12px; letter-spacing:.08em; color:#8A87A0">{{eyebrow}}</div>
+      <h1 style="margin:10px 0 0; font-family:'Bricolage Grotesque'; font-weight:800; font-size:44px; letter-spacing:-.035em; line-height:1">Traders</h1>
+    </section>
+
+    <form onSubmit="{{doSearch}}" style="margin-top:24px; display:flex; gap:8px; padding:6px; border-radius:18px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08)">
+      <label style="flex:1; min-width:0; display:flex; align-items:center; gap:12px; padding:0 14px; height:40px; border-radius:12px; background:rgba(0,0,0,.4)">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8B95A1" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+        <span style="position:absolute; left:-9999px">Search wallet</span>
+        <input type="search" name="q" data-keep="tsearch" value="{{q}}" onInput="{{onQ}}" placeholder="Search Polymarket username or 0x wallet to follow" style="flex:1; min-width:0; background:transparent; border:0; outline:none; color:#fff; font-size:15px; font-family:Figtree">
+      </label>
+      <button type="submit" style="height:40px; padding:0 20px; border-radius:12px; border:0; background:#fff; color:#000; font-weight:700; font-size:14px; cursor:pointer">Look up</button>
+    </form>
+
+    <sc-if value="{{showResults}}" hint-placeholder-val="{{ false }}">
+      <div style="margin-top:12px; padding:10px; border-radius:18px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.08)">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 8px 10px; font-size:13px; color:#8B95A1"><span>{{resultsLabel}}</span><button onClick="{{clearResults}}" style="border:0; background:transparent; color:#C9C3D9; font-weight:600; cursor:pointer">Clear ✕</button></div>
+        <sc-for list="{{results}}" as="r" hint-placeholder-count="3">
+          <div style="display:flex; align-items:center; gap:12px; padding:10px 8px; border-top:1px solid rgba(255,255,255,.06)">
+            <img src="{{r.img}}" data-w="{{r.w}}" alt="" style="width:36px; height:36px; border-radius:50%; object-fit:cover">
+            <div style="flex:1; min-width:0"><a href="{{r.href}}" style="color:#fff; font-weight:700">{{r.name}}</a><div style="font-family:'JetBrains Mono'; font-size:11px; color:#7D7692">{{r.addr}}</div></div>
+            <a href="{{r.href}}" style="font-size:12px; font-weight:700">View →</a>
+            <button onClick="{{r.toggle}}" style="height:34px; padding:0 14px; border-radius:999px; font-weight:700; font-size:13px; cursor:pointer; {{r.followStyle}}">{{r.followLabel}}</button>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-top:28px">
+      <div role="tablist" aria-label="Trader lists" style="display:flex; gap:4px; padding:5px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1)">
+        <button role="tab" onClick="{{tabFollow}}" style="padding:11px 22px; border-radius:999px; border:0; font-weight:700; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:8px; {{followTab}}">Following <span style="font-size:12px; padding:1px 8px; border-radius:999px; background:rgba(127,127,127,.22)">{{followCount}}</span></button>
+        <button role="tab" onClick="{{tabTop}}" style="padding:11px 22px; border-radius:999px; border:0; font-weight:700; font-size:13px; cursor:pointer; {{topTab}}">Discover top traders</button>
+      </div>
+      <div role="group" aria-label="Period" style="display:flex; gap:4px; padding:4px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1)">
+        <button onClick="{{setWeek}}" style="padding:9px 16px; border-radius:999px; border:0; font-weight:600; font-size:13px; cursor:pointer; {{weekStyle}}">Month</button>
+        <button onClick="{{setAll}}" style="padding:9px 16px; border-radius:999px; border:0; font-weight:600; font-size:13px; cursor:pointer; {{allStyle}}">Week</button>
+      </div>
+    </div>
+
+    <sc-if value="{{showWhy}}" hint-placeholder-val="{{ false }}">
+      <div style="margin-top:20px; display:flex; flex-wrap:wrap; gap:10px">
+        <span style="padding:8px 14px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.08); font-size:13px; color:#C9C3D9">{{whyLabel}}</span>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{empty}}" hint-placeholder-val="{{ false }}">
+      <div style="margin-top:24px; padding:48px; border-radius:24px; border:1px dashed rgba(255,255,255,.15); text-align:center">
+        <div style="font-family:Figtree; font-size:18px; font-weight:700">You're not following anyone yet</div>
+        <p style="margin:8px 0 0; color:#8B95A1; font-size:13px">Follow traders from Discover or search any Polymarket username; their new trades show up on Home and Markets.</p>
+        <button onClick="{{tabTop}}" style="margin-top:18px; height:44px; padding:0 22px; border-radius:999px; border:0; background:#fff; color:#000; font-weight:700; cursor:pointer">See top traders</button>
+      </div>
+    </sc-if>
+
+    <div style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; margin-top:24px">
+      <sc-for list="{{list}}" as="t" hint-placeholder-count="9">
+        <article class="tc" style="border-radius:26px; padding:22px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.08); min-width:0">
+          <div style="display:flex; align-items:center; gap:12px">
+            <span style="font-family:'JetBrains Mono'; font-size:13px; color:#7D7692; width:22px">{{t.rank}}</span>
+            <a href="{{t.href}}" aria-label="{{t.name}} Battle History" style="display:flex"><img src="{{t.img}}" data-w="{{t.w}}" alt="" style="width:44px; height:44px; border-radius:50%; object-fit:cover; box-shadow:0 0 0 2px #000, 0 0 0 3px rgba(255,255,255,.18)"></a>
+            <div style="flex:1; min-width:0"><div style="font-family:Figtree; font-weight:700; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis"><a href="{{t.href}}" style="color:#fff">{{t.name}}</a></div><div style="font-family:'JetBrains Mono'; font-size:11px; color:#7D7692">{{t.addr}}</div></div>
+            <button onClick="{{t.toggle}}" style="height:36px; padding:0 14px; border-radius:999px; font-weight:700; font-size:13px; cursor:pointer; {{t.followStyle}}">{{t.followLabel}}</button>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:18px; border-top:1px solid rgba(255,255,255,.08); border-bottom:1px solid rgba(255,255,255,.08)">
+            <div style="padding:14px 0"><div style="font-family:'JetBrains Mono'; font-size:10px; color:#8A87A0; letter-spacing:.06em">{{periodLabel}}</div><div style="font-family:'Bricolage Grotesque'; font-weight:800; font-size:22px; margin-top:4px; color:{{t.pColor}}">{{t.p}}</div></div>
+            <div style="padding:14px 0 14px 16px; border-left:1px solid rgba(255,255,255,.08)"><div style="font-family:'JetBrains Mono'; font-size:10px; color:#8A87A0; letter-spacing:.06em">ALL-TIME PNL</div><div style="font-family:'Bricolage Grotesque'; font-weight:800; font-size:22px; margin-top:4px; color:{{t.allColor}}">{{t.all}}</div></div>
+          </div>
+          <svg viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="PnL over time" style="display:block; width:100%; height:96px; margin-top:14px">
+            <path d="{{t.area}}" fill="{{t.fill}}"></path>
+            <path d="{{t.line}}" fill="none" stroke="{{t.stroke}}" stroke-width="2" vector-effect="non-scaling-stroke"></path>
+          </svg>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; font-size:12px; color:#8B95A1">
+            <span>{{t.foot}}</span>
+            <a href="{{t.href}}" style="height:34px; padding:0 14px; border-radius:999px; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.16); display:flex; align-items:center; gap:6px; font-weight:700; font-size:12px; color:#fff">Battle History <span aria-hidden="true">→</span></a>
+          </div>
+        </article>
+      </sc-for>
+    </div>
+    <p style="margin:44px 0 0; font-size:12px; color:#6F6884; text-align:center">{{status}}</p>
+  </div>
+</div>
+</template>
+<div id="dc-root"></div>
+<script src="wallet.js"></script>
+<script src="data.js"></script>
+<script src="dc-lite.js"></script>
+<script src="traders.js"></script>
+</body>
+</html>

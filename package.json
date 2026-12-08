@@ -1,0 +1,1 @@
+{ "name": "smort-pm", "private": true, "scripts": { "dev": "wrangler pages dev public", "deploy": "wrangler pages deploy public --project-name smort-pm --branch main" }, "devDependencies": { "wrangler": "^4" } }
