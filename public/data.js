@@ -47,9 +47,9 @@
   // first visit: also follow the top 5 Solana (Jupiter) traders this week
   SM.seedSol = function () {
     if (read('smort.solseeded')) return Promise.resolve(false);
-    return SM.api('sol-lb?period=weekly&limit=12').then(function (d) {
+    return SM.api('sol-lb?period=all_time&limit=100').then(function (d) {
       var k = key(), list = SM.follows();
-      (d.rows || []).filter(function (r) { return r.n >= 2; }).slice(0, 5).forEach(function (r) { if (!list.some(function (f) { return f.w === r.w; })) list.push({ w: r.w, name: null }); });
+      (d.rows || []).filter(function (r) { return r.n >= 20 && r.wr >= 55; }).slice(0, 5).forEach(function (r) { if (!list.some(function (f) { return f.w === r.w; })) list.push({ w: r.w, name: null }); });
       try { localStorage.setItem(k, JSON.stringify(list)); localStorage.setItem('smort.solseeded', '1'); } catch (e) {}
       document.dispatchEvent(new CustomEvent('smort:follows'));
       return true;

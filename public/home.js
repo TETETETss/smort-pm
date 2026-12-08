@@ -8,7 +8,7 @@ class Component extends DCLogic {
     document.addEventListener('smort:follows', () => { this.loadFeed(); this.forceUpdate(); });
     if (window.SmortWallet) SmortWallet.onChange(() => { this.loadFeed(); this.forceUpdate(); });
   }
-  loadLb(p) { SM.api('sol-lb?period=' + (p === 'week' ? 'weekly' : 'all_time') + '&limit=30').then((d) => this.setState({ lb: Object.assign({}, this.state.lb, { [p]: d.rows.filter((r) => r.n >= 2) }) })).catch(() => {}); }
+  loadLb(p) { SM.api('sol-lb?period=' + (p === 'week' ? 'weekly' : 'all_time') + '&limit=30').then((d) => this.setState({ lb: Object.assign({}, this.state.lb, { [p]: d.rows }) })).catch(() => {}); }
   loadFeed() { SM.api('sol-feed?w=' + SM.followSol().join(',')).then((d) => this.setState({ feed: d.trades })).catch(() => this.setState({ feed: [] })); }
   renderVals() {
     const st = this.state, week = st.period === 'week';

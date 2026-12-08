@@ -51,13 +51,13 @@ class Component extends DCLogic {
     const fl = SM.follows();
     let list;
     if (follow) list = fl.map((f, i) => this.card(f.w, f.name, i, true)).sort((a, b) => b.sort - a.sort);
-    else list = (st.sol[week ? 'weekly' : 'monthly'] || []).filter((r) => r.n >= 2).slice(0, 30).map((r, i) => this.card(r.w, null, i, false));
+    else list = (st.sol[week ? 'weekly' : 'monthly'] || []).slice(0, 30).map((r, i) => this.card(r.w, null, i, false));
     list.forEach((r, i) => { r.rank = String(i + 1).padStart(2, '0'); });
     const res = st.results || [];
     const on = 'background:#fff; color:#000', off = 'background:transparent; color:#C9C3D9';
     return {
       list, followCount: fl.length, empty: follow && fl.length === 0, showWhy: !follow,
-      whyLabel: '◎ Jupiter Prediction (Solana) ' + (week ? 'weekly' : 'monthly') + ' PnL leaderboard · wallets with 2+ predictions',
+      whyLabel: '◎ Jupiter Prediction (Solana) ' + (week ? 'weekly' : 'monthly') + ' PnL leaderboard · top 30 by realized PnL',
       eyebrow: follow ? fl.length + ' TRADERS YOU FOLLOW · SORTED BY ' + (week ? 'WEEKLY' : 'MONTHLY') + ' PNL' : '◎ SOLANA TOP ' + (week ? 'WEEKLY' : 'MONTHLY') + ' PNL ON JUPITER',
       periodLabel: week ? 'WEEKLY PNL' : 'MONTHLY PNL',
       followTab: follow ? on : off, topTab: follow ? off : on, weekStyle: week ? off : on, allStyle: week ? on : off,
