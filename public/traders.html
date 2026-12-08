@@ -42,7 +42,7 @@ input::placeholder{color:#7D7692}
       <label style="flex:1; min-width:0; display:flex; align-items:center; gap:12px; padding:0 14px; height:40px; border-radius:12px; background:rgba(0,0,0,.4)">
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8B95A1" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
         <span style="position:absolute; left:-9999px">Search wallet</span>
-        <input type="search" name="q" data-keep="tsearch" value="{{q}}" onInput="{{onQ}}" placeholder="Paste a Solana wallet, or search a Polymarket username / 0x wallet" style="flex:1; min-width:0; background:transparent; border:0; outline:none; color:#fff; font-size:15px; font-family:Figtree">
+        <input type="search" name="q" data-keep="tsearch" value="{{q}}" onInput="{{onQ}}" placeholder="Paste a Solana wallet, or search Jupiter traders by address" style="flex:1; min-width:0; background:transparent; border:0; outline:none; color:#fff; font-size:15px; font-family:Figtree">
       </label>
       <button type="submit" style="height:40px; padding:0 20px; border-radius:12px; border:0; background:#fff; color:#000; font-weight:700; font-size:14px; cursor:pointer">Look up</button>
     </form>
@@ -66,9 +66,13 @@ input::placeholder{color:#7D7692}
         <button role="tab" onClick="{{tabFollow}}" style="padding:11px 22px; border-radius:999px; border:0; font-weight:700; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:8px; {{followTab}}">Following <span style="font-size:12px; padding:1px 8px; border-radius:999px; background:rgba(127,127,127,.22)">{{followCount}}</span></button>
         <button role="tab" onClick="{{tabTop}}" style="padding:11px 22px; border-radius:999px; border:0; font-weight:700; font-size:13px; cursor:pointer; {{topTab}}">Discover top traders</button>
       </div>
-      <div role="group" aria-label="Period" style="display:flex; gap:4px; padding:4px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1)">
-        <button onClick="{{setWeek}}" style="padding:9px 16px; border-radius:999px; border:0; font-weight:600; font-size:13px; cursor:pointer; {{weekStyle}}">Month</button>
-        <button onClick="{{setAll}}" style="padding:9px 16px; border-radius:999px; border:0; font-weight:600; font-size:13px; cursor:pointer; {{allStyle}}">Week</button>
+      <div style="display:flex; gap:10px; flex-wrap:wrap">
+        <div role="group" aria-label="Period" style="display:flex; gap:4px; padding:4px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1)">
+          <sc-for list="{{periods}}" as="p" hint-placeholder-count="3"><button onClick="{{p.pick}}" style="padding:9px 16px; border-radius:999px; border:0; font-weight:600; font-size:13px; cursor:pointer; {{p.style}}">{{p.label}}</button></sc-for>
+        </div>
+        <div role="group" aria-label="Sort" style="display:flex; gap:4px; padding:4px; border-radius:999px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1)">
+          <sc-for list="{{sorts}}" as="o" hint-placeholder-count="3"><button onClick="{{o.pick}}" style="padding:9px 16px; border-radius:999px; border:0; font-weight:600; font-size:13px; cursor:pointer; {{o.style}}">{{o.label}}</button></sc-for>
+        </div>
       </div>
     </div>
 
@@ -99,10 +103,12 @@ input::placeholder{color:#7D7692}
             <div style="padding:14px 0"><div style="font-family:'JetBrains Mono'; font-size:10px; color:#8A87A0; letter-spacing:.06em">{{periodLabel}}</div><div style="font-family:'Bricolage Grotesque'; font-weight:800; font-size:22px; margin-top:4px; color:{{t.pColor}}">{{t.p}}</div></div>
             <div style="padding:14px 0 14px 16px; border-left:1px solid rgba(255,255,255,.08)"><div style="font-family:'JetBrains Mono'; font-size:10px; color:#8A87A0; letter-spacing:.06em">ALL-TIME PNL</div><div style="font-family:'Bricolage Grotesque'; font-weight:800; font-size:22px; margin-top:4px; color:{{t.allColor}}">{{t.all}}</div></div>
           </div>
-          <svg viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="PnL over time" style="display:block; width:100%; height:96px; margin-top:14px">
-            <path d="{{t.area}}" fill="{{t.fill}}"></path>
-            <path d="{{t.line}}" fill="none" stroke="{{t.stroke}}" stroke-width="2" vector-effect="non-scaling-stroke"></path>
-          </svg>
+          <div style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:14px">
+            <div><div style="font-family:'JetBrains Mono'; font-size:10px; color:#8A87A0; letter-spacing:.06em">VOLUME</div><div style="font-weight:700; font-size:15px; margin-top:4px">{{t.vol}}</div></div>
+            <div><div style="font-family:'JetBrains Mono'; font-size:10px; color:#8A87A0; letter-spacing:.06em">WIN RATE</div><div style="font-weight:700; font-size:15px; margin-top:4px">{{t.wr}}</div></div>
+            <div><div style="font-family:'JetBrains Mono'; font-size:10px; color:#8A87A0; letter-spacing:.06em">PREDICTIONS</div><div style="font-weight:700; font-size:15px; margin-top:4px">{{t.n}}</div></div>
+          </div>
+          <div style="height:6px; border-radius:99px; background:rgba(255,92,122,.35); margin-top:12px; overflow:hidden"><div style="height:100%; width:{{t.wrW}}; background:#14F195"></div></div>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; font-size:12px; color:#8B95A1">
             <span>{{t.foot}}</span>
             <a href="{{t.href}}" style="height:34px; padding:0 14px; border-radius:999px; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.16); display:flex; align-items:center; gap:6px; font-weight:700; font-size:12px; color:#fff">Battle History <span aria-hidden="true">→</span></a>

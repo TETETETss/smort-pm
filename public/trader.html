@@ -149,7 +149,7 @@ td{padding:11px 10px;text-align:right;font-size:13px;border-top:1px solid rgba(2
         <table style="width:100%; border-collapse:collapse">
           <thead><tr><th>TYPE</th><th style="text-align:left">MARKET</th><th>SIDE</th><th>OUTCOME</th><th>SHARES</th><th>PRICE</th><th>USDC</th><th>TIME</th></tr></thead>
           <tbody>
-            <tr sc-each="acts" sc-as="a"><td><span style="font-size:11px; font-weight:700; padding:3px 9px; border-radius:999px; {{a.typeStyle}}">{{a.type}}</span></td><td style="text-align:left; max-width:320px; overflow:hidden; text-overflow:ellipsis">{{a.market}}</td><td style="font-weight:700; color:{{a.sideColor}}">{{a.side}}</td><td style="color:#C9C3D9">{{a.outcome}}</td><td style="color:#C9C3D9">{{a.shares}}</td><td style="color:#C9C3D9">{{a.price}}</td><td style="font-weight:700">{{a.usdc}}</td><td style="color:#8B95A1">{{a.time}}</td></tr>
+            <tr sc-each="acts" sc-as="a"><td><span style="font-size:11px; font-weight:700; padding:3px 9px; border-radius:999px; {{a.typeStyle}}">{{a.type}}</span></td><td style="text-align:left; max-width:320px; overflow:hidden; text-overflow:ellipsis">{{a.market}}</td><td style="font-weight:700; color:{{a.sideColor}}">{{a.side}}</td><td style="color:#C9C3D9">{{a.outcome}}</td><td style="color:#C9C3D9">{{a.shares}}</td><td style="color:#C9C3D9">{{a.price}}</td><td style="font-weight:700">{{a.usdc}}</td><td style="color:#8B95A1"><a href="{{a.tx}}" target="_blank" rel="noopener" style="color:#8B95A1">{{a.time}} ↗</a></td></tr>
           </tbody>
         </table>
       </div>
@@ -165,7 +165,7 @@ td{padding:11px 10px;text-align:right;font-size:13px;border-top:1px solid rgba(2
         <div style="display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; margin-top:14px">
           <sc-for list="{{rep}}" as="p" hint-placeholder-count="6"><div style="border-radius:12px; padding:12px; background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.08)"><div style="font-family:'JetBrains Mono'; font-size:9px; letter-spacing:.06em; color:#8A87A0">{{p.label}}</div><div style="font-family:'Bricolage Grotesque'; font-weight:800; font-size:17px; margin-top:4px; color:{{p.color}}">{{p.value}}</div></div></sc-for>
         </div>
-        <div style="margin-top:14px; font-family:'JetBrains Mono'; font-size:10px; letter-spacing:.1em; color:#C9C6FF">SMORT.PM · POLYMARKET DATA · {{w}}</div>
+        <div style="margin-top:14px; font-family:'JetBrains Mono'; font-size:10px; letter-spacing:.1em; color:#C9C6FF">SMORT.PM · JUPITER PREDICTION DATA · {{w}}</div>
       </div>
     </section>
 

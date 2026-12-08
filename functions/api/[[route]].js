@@ -1,375 +1,287 @@
-// SMORT.PM data API (Cloudflare Pages Function). Read-only proxy + aggregation over
-// Jupiter Prediction API (markets/prices) and Polymarket public APIs (traders), cached at the edge.
+// SMORT.PM data API (Cloudflare Pages Function).
+// Read-only proxy + aggregation over the Jupiter Prediction API only, cached at the edge.
 const JUP = 'https://api.jup.ag/prediction/v1';
-const PM = 'https://data-api.polymarket.com/v2';
-const GAMMA = 'https://gamma-api.polymarket.com';
-const UA = { 'user-agent': 'smort-pm/1.0 (+https://smort-pm.pages.dev)', accept: 'application/json' };
+const UA = { 'user-agent': 'smort-pm/2.0 (+https://smort-pm.pages.dev)', accept: 'application/json' };
+const VER = 'jup3';
 
 const json = (d, ttl = 60, status = 200) => new Response(JSON.stringify(d), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${Math.min(ttl, 30)}, s-maxage=${ttl}`, 'access-control-allow-origin': '*' }
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Every upstream call goes through the Cloudflare cache (cf.cacheTtl) so repeat requests don't hit Jupiter.
 async function get(url, ttl = 60, tries = 3) {
   for (let i = 0; i < tries; i++) {
     const r = await fetch(url, { headers: UA, cf: { cacheTtl: ttl, cacheEverything: true } });
-    if (r.status === 429 || r.status >= 500) { await sleep(700 * (i + 1)); continue; }
-    if (!r.ok) throw new Error(`${r.status} ${url.split('?')[0]}`);
+    if (r.status === 429 || r.status >= 500) { await sleep(2000 * (i + 1)); continue; }
+    if (!r.ok) throw new Error(`${r.status} ${url.split('?')[0].replace(JUP, '')}`);
     return r.json();
   }
-  throw new Error(`rate limited ${url.split('?')[0]}`);
+  throw new Error(`rate limited ${url.split('?')[0].replace(JUP, '')}`);
 }
-const pmData = (d) => (d && d.data !== undefined ? d.data : d);
-const isAddr = (s) => /^0x[0-9a-fA-F]{40}$/.test(s || '');
+const isSol = (s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s || '');
+const U = (x) => (x == null || x === '' ? null : Number(x) / 1e6);
+const PERIOD = { week: 'weekly', weekly: 'weekly', month: 'monthly', monthly: 'monthly', all: 'all_time', all_time: 'all_time' };
+const METRIC = { pnl: 'pnl', volume: 'volume', vol: 'volume', win_rate: 'win_rate', winrate: 'win_rate', wr: 'win_rate' };
+const mtitle = (em, mm) => (em.title && mm.title && !/^(yes|no)$/i.test(mm.title) && mm.title !== em.title ? em.title + ' · ' + mm.title : (em.title || mm.title));
 
-// ---------- smart set: Polymarket all-time PnL leaderboard top 1000 ----------
-async function smartSet() {
-  const d = await get(`${PM}/leaderboard?time_period=all&sort_by=PNL&limit=1000`, 3600);
+// ---------- leaderboards ----------
+async function board(period, metric = 'pnl') {
+  const d = await get(`${JUP}/leaderboards?period=${period}&metric=${metric}&limit=100`, 300);
+  const rows = (d.data || []).map((r, i) => ({ rank: i + 1, w: r.ownerPubkey, pnl: U(r.realizedPnlUsd), vol: U(r.totalVolumeUsd),
+    n: +r.predictionsCount || 0, wins: +r.correctPredictions || 0, losses: +r.wrongPredictions || 0, wr: parseFloat(r.winRatePct) || 0 }));
+  const s = (d.summary || {})[period] || {};
+  return { rows, summary: { vol: U(s.totalVolumeUsd), n: +s.predictionsCount || 0 } };
+}
+// smart = wallets with positive realized PnL in the top 100 of the weekly, monthly or all-time Jupiter PnL leaderboard
+async function smartMap() {
+  const ps = ['all_time', 'monthly', 'weekly'];
+  const bs = await Promise.all(ps.map((p) => board(p).catch(() => ({ rows: [] }))));
   const m = new Map();
-  (pmData(d) || []).forEach((r) => m.set(r.user_id.toLowerCase(), r.rank));
+  bs.forEach((b, j) => b.rows.filter((r) => r.pnl > 0).forEach((r) => { const x = m.get(r.w) || { w: r.w }; x[ps[j]] = r; m.set(r.w, x); }));
   return m;
+}
+async function lb(url) {
+  const period = PERIOD[(url.searchParams.get('period') || 'all_time').toLowerCase()] || 'all_time';
+  const metric = METRIC[(url.searchParams.get('sort') || 'pnl').toLowerCase()] || 'pnl';
+  const limit = Math.min(+url.searchParams.get('limit') || 100, 100);
+  const [b, all] = await Promise.all([board(period, metric), period === 'all_time' && metric === 'pnl' ? null : board('all_time').catch(() => ({ rows: [] }))]);
+  const allMap = new Map((all || b).rows.map((r) => [r.w, r]));
+  const rows = b.rows.slice(0, limit).map((r) => Object.assign(r, { all: allMap.has(r.w) ? allMap.get(r.w).pnl : null, allRank: allMap.has(r.w) ? allMap.get(r.w).rank : null }));
+  return json({ period, sort: metric, summary: b.summary, rows }, 300);
+}
+
+// ---------- positions index of the smart wallets ----------
+function posRow(p, w, extra) {
+  return Object.assign({ w, amt: Number(p.contractsDecimal || 0), avg: U(p.avgPriceUsd), val: U(p.valueUsd), cost: U(p.totalCostUsd || p.sizeUsd), pnl: U(p.pnlUsd), side: p.isYes ? 'yes' : 'no' }, extra || {});
+}
+async function smartIndex() {
+  const smart = await smartMap();
+  // up to 45 wallets: interleave the weekly, monthly and all-time top PnL lists (active traders hold open positions)
+  const all = [...smart.values()].map((x) => ({ w: x.w, pnl: Math.max((x.all_time || {}).pnl || 0, (x.monthly || {}).pnl || 0, (x.weekly || {}).pnl || 0), rank: (x.all_time || {}).rank || null, x }));
+  const lists = ['weekly', 'monthly', 'all_time'].map((k) => all.filter((r) => r.x[k]).sort((a, b) => a.x[k].rank - b.x[k].rank));
+  const ws = [], got = new Set();
+  for (let i = 0; ws.length < 45 && i < 100; i++) lists.forEach((l) => { const r = l[i]; if (r && !got.has(r.w) && ws.length < 45) { got.add(r.w); ws.push(r); } });
+  const markets = {};
+  for (let i = 0; i < ws.length; i += 15) {
+    const rs = await Promise.all(ws.slice(i, i + 15).map((x) => get(`${JUP}/positions?ownerPubkey=${x.w}`, 600, 2).then((d) => ({ x, d })).catch(() => null)));
+    rs.forEach((r) => r && ((r.d && r.d.data) || []).forEach((p) => {
+      if ((p.marketMetadata || {}).status && p.marketMetadata.status !== 'open') return;
+      const m = markets[p.marketId] || (markets[p.marketId] = { eid: p.eventId, yes: [], no: [] });
+      m[p.isYes ? 'yes' : 'no'].push(posRow(p, r.x.w, { smartPnl: r.x.pnl, rank: r.x.rank }));
+    }));
+  }
+  return { updated: Date.now(), wallets: ws.length, markets };
+}
+let idxMemo = null;
+async function getIndex(ctx) {
+  // shared across routes; cached at the edge for 10 minutes
+  if (idxMemo && Date.now() - idxMemo.t < 120000) return idxMemo.v;
+  const key = new Request(`https://smort-pm.internal/idx?v=${VER}`);
+  const hit = await caches.default.match(key);
+  if (hit) { const v = await hit.json(); idxMemo = { t: Date.now(), v }; return v; }
+  const v = await smartIndex();
+  ctx.waitUntil(caches.default.put(key, new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json', 'cache-control': 's-maxage=600' } })));
+  idxMemo = { t: Date.now(), v };
+  return v;
 }
 
 // ---------- markets ----------
 function slimMarket(m) {
   const p = m.pricing || {};
-  return { id: m.marketId, title: m.title, status: m.status, cond: m.conditionId, close: m.closeTime, open: m.openTime,
-    yes: p.buyYesPriceUsd, no: p.buyNoPriceUsd, toks: m.clobTokenIds || [], sellYes: p.sellYesPriceUsd, sellNo: p.sellNoPriceUsd, vol: p.volume, img: m.imageUrl, provider: m.provider, eventId: m.eventId };
+  return { id: m.marketId, title: m.title, status: m.status, close: m.closeTime, open: m.openTime,
+    yes: p.buyYesPriceUsd, no: p.buyNoPriceUsd, sellYes: p.sellYesPriceUsd, sellNo: p.sellNoPriceUsd, vol: p.volume, img: m.imageUrl, eventId: m.eventId };
 }
-function pickMain(markets) {
-  const open = (markets || []).filter((m) => m.status === 'open' && m.pricing && m.pricing.buyYesPriceUsd > 0 && m.pricing.buyNoPriceUsd > 0);
+const tradable = (m) => m.status === 'open' && m.pricing && m.pricing.buyYesPriceUsd > 0 && m.pricing.buyNoPriceUsd > 0;
+function pickMain(markets, idx) {
+  const open = (markets || []).filter(tradable);
+  const sv = (m) => { const x = idx.markets[m.marketId]; return x ? x.yes.concat(x.no).reduce((s, r) => s + (r.val || 0), 0) : 0; };
+  const withSmart = open.filter((m) => sv(m) > 0).sort((a, b) => sv(b) - sv(a));
+  if (withSmart.length) return withSmart[0];
   const interesting = open.filter((m) => m.pricing.buyYesPriceUsd >= 30000 && m.pricing.buyYesPriceUsd <= 970000);
   const pool = interesting.length ? interesting : open;
   pool.sort((a, b) => (b.pricing.volume || 0) - (a.pricing.volume || 0));
   return pool[0];
 }
 function slimEvent(e, main) {
-  return { eventId: e.eventId, title: e.metadata && e.metadata.title, cat: e.category, sub: e.subcategory, vol: e.volumeUsd, vol24: e.volume24hr,
-    img: e.metadata && e.metadata.imageUrl, live: e.isLive, begin: e.beginAt, nMarkets: (e.markets || []).length, main: main ? slimMarket(main) : null };
+  const md = e.metadata || {};
+  return { eventId: e.eventId, title: md.title, cat: e.category, sub: e.subcategory, vol: e.volumeUsd, vol24: e.volume24hr,
+    img: md.imageUrl, live: e.isLive, nMarkets: (e.markets || []).length, main: main ? slimMarket(main) : null };
 }
-function battleTitle(ev, m) {
-  const et = ev.title || '';
-  if (!m) return et;
-  if (et.includes('...')) return et.replace(/\.\.\.\s*\?/, ' ' + m.title + '?').replace('...', ' ' + m.title);
-  if (/^(yes|no)$/i.test(m.title) || m.title === et) return et;
-  return `${et}: ${m.title}`;
+function smartSplit(idx, mid) {
+  const x = idx.markets[mid] || { yes: [], no: [] };
+  const sum = (a) => a.reduce((s, r) => s + (r.val || 0), 0);
+  const by = (a) => a.slice().sort((p, q) => (q.val || 0) - (p.val || 0));
+  return { yes: by(x.yes).slice(0, 7), no: by(x.no).slice(0, 7), yesN: x.yes.length, noN: x.no.length, yesUsd: sum(x.yes), noUsd: sum(x.no) };
 }
-
-async function listMarkets(url) {
+async function listMarkets(url, ctx) {
   const cat = url.searchParams.get('cat') || 'all';
-  const sort = url.searchParams.get('sort') || 'volume';
+  const q = (url.searchParams.get('q') || '').trim();
   const n = Math.min(+url.searchParams.get('n') || 40, 60);
-  let q = `${JUP}/events?includeMarkets=true&start=0&end=${n}`;
-  if (sort === 'trending' || sort === 'new' || sort === 'live') q += `&filter=${sort}`;
-  else q += `&sortBy=volume&sortDirection=desc`;
-  if (cat !== 'all') q += `&category=${encodeURIComponent(cat)}`;
-  const d = await get(q, 120);
-  const evs = (d.data || []).map((e) => slimEvent(e, pickMain(e.markets))).filter((e) => e.main);
-  // smart-money split from Polymarket holders of each main market
-  const smart = await smartSet().catch(() => new Map());
-  const conds = evs.map((e) => e.main.cond).filter(Boolean);
-  const tokSide = {}; // token_id -> {cond, side}
-  evs.forEach((e) => { const c = (e.main.cond || '').toLowerCase(); if (e.main.toks[0]) tokSide[e.main.toks[0]] = { c, side: 'yes' }; if (e.main.toks[1]) tokSide[e.main.toks[1]] = { c, side: 'no' }; });
-  const byCond = {};
-  for (let i = 0; i < conds.length; i += 20) {
-    const chunk = conds.slice(i, i + 20);
-    try {
-      const h = await get(`${PM}/holders?condition=${chunk.join(',')}&limit=40`, 300);
-      (pmData(h) || []).forEach((tok) => {
-        (tok.holders || []).forEach((x) => {
-          const ts = tokSide[tok.token_id] || { c: null, side: x.outcome_index === 0 ? 'yes' : 'no' };
-          const c = ts.c || null;
-          if (!c) return;
-          const b = byCond[c] || (byCond[c] = { yes: [], no: [] });
-          b[ts.side].push(x);
-        });
-      });
-    } catch (e) {}
+  let api;
+  if (q) api = `${JUP}/events/search?query=${encodeURIComponent(q)}&limit=${Math.min(n, 20)}&includeMarkets=true`;
+  else {
+    api = `${JUP}/events?includeMarkets=true&start=0&end=${n}&sortBy=volume&sortDirection=desc`;
+    if (cat !== 'all') api += `&category=${encodeURIComponent(cat)}`;
   }
-  evs.forEach((e) => {
-    const c = (e.main.cond || '').toLowerCase();
-    const b = byCond[c] || { yes: [], no: [] };
-    const sm = (arr, price) => arr.filter((x) => smart.has(x.proxy_wallet.toLowerCase())).map((x) => ({
-      w: x.proxy_wallet, name: x.name || x.pseudonym, img: x.profile_image || '', amt: x.amount, val: x.amount * price, rank: smart.get(x.proxy_wallet.toLowerCase()) }));
-    const sy = sm(b.yes, (e.main.sellYes || e.main.yes) / 1e6), sn = sm(b.no, (e.main.sellNo || e.main.no) / 1e6);
-    e.smart = { yes: sy.slice(0, 7), no: sn.slice(0, 7), yesN: sy.length, noN: sn.length,
-      yesUsd: sy.reduce((s, x) => s + x.val, 0), noUsd: sn.reduce((s, x) => s + x.val, 0), holdersSeen: b.yes.length + b.no.length };
-  });
-  return json({ updated: Date.now(), cat, sort, events: evs }, 120);
-}
-
-async function battle(url) {
-  const id = url.searchParams.get('m');
-  if (!id) return json({ error: 'm required' }, 10, 400);
-  const m = await get(`${JUP}/markets/${encodeURIComponent(id)}`, 30);
-  let ev = null;
-  try { const e = await get(`${JUP}/events/${encodeURIComponent(m.eventId)}`, 300); ev = e.data || e; } catch (e) {}
-  const sm = slimMarket(m);
-  const evs = ev ? slimEvent(ev, m) : { title: m.title };
-  const smart = await smartSet().catch(() => new Map());
-  const yesTok = m.clobTokenIds && m.clobTokenIds[0], noTok = m.clobTokenIds && m.clobTokenIds[1];
-  let holders = { yes: [], no: [] };
-  try {
-    const h = await get(`${PM}/holders?condition=${m.conditionId}&limit=60&include_pnl=true`, 120);
-    (pmData(h) || []).forEach((tok) => {
-      const side = tok.token_id === yesTok ? 'yes' : tok.token_id === noTok ? 'no' : ((tok.holders && tok.holders[0] && tok.holders[0].outcome_index) === 0 ? 'yes' : 'no');
-      holders[side] = (tok.holders || []).map((x) => ({ w: x.proxy_wallet, name: x.name || x.pseudonym, img: x.profile_image || '', amt: x.amount,
-        avg: x.avg_price, cost: x.entry_cost_usdc, price: x.current_price, val: x.current_value, pnl: x.total_pnl, rank: smart.get(x.proxy_wallet.toLowerCase()) || null }));
-    });
-  } catch (e) {}
-  // fresh wallets: recent big trades on this market from wallets with few trades is expensive; use recent trades feed instead
-  let trades = [];
-  try {
-    const t = await get(`${PM}/trades?condition=${m.conditionId}&limit=40&filter_type=CASH&filter_amount=100`, 60);
-    trades = (pmData(t) || []).map((x) => ({ w: x.proxy_wallet, name: x.name || x.pseudonym, img: x.profile_image || '', side: x.side, outcome: x.outcome, idx: x.outcome_index, size: x.size, price: x.price, usd: x.size * x.price, ts: x.timestamp, tx: x.transaction_hash, rank: smart.get(x.proxy_wallet.toLowerCase()) || null }));
-  } catch (e) {}
-  return json({ updated: Date.now(), market: sm, event: evs, title: battleTitle(evs, sm), holders, trades }, 60);
-}
-
-// ---------- traders ----------
-async function leaderboard(url) {
-  const period = (url.searchParams.get('period') || 'month').toLowerCase();
-  const limit = Math.min(+url.searchParams.get('limit') || 50, 200);
-  const cat = url.searchParams.get('category') || 'overall';
-  const d = await get(`${PM}/leaderboard?time_period=${period}&sort_by=PNL&limit=${limit}&category=${cat}`, 600);
-  return json({ period, rows: (pmData(d) || []).map((r) => ({ rank: r.rank, w: r.user_id, name: r.user_name, img: r.profile_image, x: r.x_username, verified: r.verified, pnl: r.pnl, vol: r.volume })) }, 600);
-}
-
-function curveFrom(points) {
-  const s = (points || []).map((p) => ({ t: p.timestamp, v: p.economic_pnl != null ? p.economic_pnl : 0 }));
-  return s;
-}
-function downsample(s, n) {
-  if (s.length <= n) return s;
-  const out = []; const st = (s.length - 1) / (n - 1);
-  for (let i = 0; i < n; i++) out.push(s[Math.round(i * st)]);
-  return out;
-}
-async function card(w) {
-  const [pnl, lb] = await Promise.all([
-    get(`${PM}/user-pnl?user=${w}&interval=all&fidelity=1d`, 900).catch(() => null),
-    get(`${PM}/leaderboard?time_period=all&user=${w}`, 900).catch(() => null)
-  ]);
-  const s = curveFrom(pmData(pnl) && pmData(pnl).points);
-  const last = s.length ? s[s.length - 1].v : null;
-  const at = (days) => { if (!s.length) return null; const cut = s[s.length - 1].t - days * 86400; let b = s[0].v; for (const p of s) { if (p.t <= cut) b = p.v; else break; } return last - b; };
-  const l = pmData(lb) || {};
-  return { w, name: l.user_name || null, img: l.profile_image || '', x: l.x_username || '', verified: !!l.verified, rankAll: l.rank_pnl || null,
-    all: last, month: at(30), week: at(7), day: at(1), vol: l.volume || null, days: s.length, curve: downsample(s, 60).map((p) => Math.round(p.v)) };
-}
-async function cards(url) {
-  const ws = (url.searchParams.get('w') || '').split(',').filter(isAddr).slice(0, 30).map((x) => x.toLowerCase());
-  const out = [];
-  for (let i = 0; i < ws.length; i += 6) out.push(...await Promise.all(ws.slice(i, i + 6).map((w) => card(w).catch((e) => ({ w, error: e.message })))));
-  return json({ cards: out }, 900);
-}
-
-async function trader(url) {
-  const w = (url.searchParams.get('w') || '').toLowerCase();
-  if (!isAddr(w)) return json({ error: 'w must be a 0x address' }, 10, 400);
-  const errs = [];
-  const g = (u, ttl) => get(u, ttl, 4).catch((e) => { errs.push(e.message); return null; });
-  const [pnl, stats, value, act, rw, rm, ra] = await Promise.all([
-    g(`${PM}/user-pnl?user=${w}&interval=all&fidelity=1d`, 900),
-    g(`${PM}/user-stats?user=${w}`, 900),
-    g(`${PM}/value?user=${w}`, 300),
-    g(`${PM}/activity?user=${w}&limit=40&exclude_deposits_withdrawals=true`, 120),
-    g(`${PM}/leaderboard?time_period=week&user=${w}`, 900),
-    g(`${PM}/leaderboard?time_period=month&user=${w}`, 900),
-    g(`${PM}/leaderboard?time_period=all&user=${w}`, 900)
-  ]);
-  // positions route is stricter on concurrency: fetch sequentially
-  const open = await g(`${PM}/positions?user=${w}&status=OPEN&sort_by=CURRENT_VALUE&limit=25`, 300);
-  const wins = await g(`${PM}/positions?user=${w}&status=CLOSED&sort_by=REALIZED_PNL&sort_direction=DESC&limit=8`, 900);
-  const losses = await g(`${PM}/positions?user=${w}&status=CLOSED&sort_by=REALIZED_PNL&sort_direction=ASC&limit=8`, 900);
-  const s = curveFrom(pmData(pnl) && pmData(pnl).points);
-  const st = pmData(stats) || {};
-  const ap = st.all_time_pnl || {};
-  const pos = (r) => ({ title: r.title, event: r.event_title, group: r.group_item_title, slug: r.event_slug, icon: r.icon, outcome: r.outcome, size: r.current_size, total: r.total_size,
-    avg: r.avg_price, price: r.current_price, val: r.current_value, cost: r.entry_cost_usdc || r.total_cost_usdc, rpnl: r.realized_pnl, upnl: r.unrealized_pnl, pnl: r.total_pnl, pct: r.percent_pnl, end: r.end_date, last: r.last_event_at, cond: r.condition_id, status: r.status });
-  const rk = (d) => { const x = pmData(d) || {}; return { rank: x.rank_pnl || null, pnl: x.pnl != null ? x.pnl : null, vol: x.volume || null }; };
-  const a = pmData(ra) || {};
-  return json({
-    w, name: a.user_name || (pmData(open) || [])[0]?.name || null, img: a.profile_image || '', x: a.x_username || '', verified: !!a.verified,
-    joined: st.join_date || null, trades: st.trades || null, biggestWin: st.biggest_win || null, views: st.views || null,
-    allPnl: ap.economic_pnl != null ? ap.economic_pnl : (s.length ? s[s.length - 1].v : null), volume: ap.volume_usdc || a.volume || null,
-    value: (pmData(value) || {}).value || null,
-    daily: s.map((p) => [p.t, Math.round(p.v * 100) / 100]),
-    ranks: { week: rk(rw), month: rk(rm), all: rk(ra) },
-    open: (pmData(open) || []).map(pos), wins: (pmData(wins) || []).map(pos), losses: (pmData(losses) || []).map(pos),
-    errors: errs,
-    activity: (pmData(act) || []).map((x) => ({ type: x.type, side: x.side, title: x.title, outcome: x.outcome, size: x.size, usd: x.usdc_size, price: x.price, ts: x.timestamp, tx: x.transaction_hash, slug: x.event_slug }))
-  }, errs.length ? 15 : 300);
-}
-
-async function feed(url) {
-  const ws = (url.searchParams.get('w') || '').split(',').filter(isAddr).slice(0, 25).map((x) => x.toLowerCase());
-  const per = Math.min(+url.searchParams.get('per') || 6, 20);
-  const all = [];
-  for (let i = 0; i < ws.length; i += 8) {
-    // /trades?user= returns nothing right now; /activity works, so read trades from there
-    const rs = await Promise.all(ws.slice(i, i + 8).map((w) => get(`${PM}/activity?user=${w}&limit=${per * 3}&exclude_deposits_withdrawals=true`, 60).then((d) => ({ w, d })).catch(() => null)));
-    rs.forEach((r) => r && (pmData(r.d) || []).forEach((x) => {
-      if (x.type && x.type !== 'TRADE') return;
-      const usd = x.usdc_size != null ? x.usdc_size : (x.size || 0) * (x.price || 0);
-      if (usd < 1) return;
-      all.push({ w: (x.proxy_wallet || r.w).toLowerCase(), name: x.name || x.pseudonym || null, img: x.profile_image || '', side: x.side, outcome: x.outcome, idx: x.outcome_index,
-        title: x.title, slug: x.event_slug, cond: x.condition_id, mimg: x.icon || '', size: x.size, price: x.price, usd, ts: x.timestamp, tx: x.transaction_hash });
-    }));
+  const [d, idx] = await Promise.all([get(api, 120), getIndex(ctx).catch(() => ({ markets: {} }))]);
+  const evs = (d.data || []).map((e) => slimEvent(e, pickMain(e.markets, idx))).filter((e) => e.main);
+  if (!q) {
+    // also bring in the open markets the smart wallets actually hold, even if they aren't top-volume
+    const have = new Set(evs.map((e) => e.eventId));
+    const eids = [...new Set(Object.values(idx.markets || {}).map((x) => x.eid))].filter((id) => id && !have.has(id)).slice(0, 12);
+    const more = await Promise.all(eids.map((id) => get(`${JUP}/events/${encodeURIComponent(id)}?includeMarkets=true`, 300, 2).catch(() => null)));
+    more.forEach((r) => { const e = r && (r.data || r); if (!e || !e.eventId) return; if (cat !== 'all' && e.category !== cat) return; const ev = slimEvent(e, pickMain(e.markets, idx)); if (ev.main) evs.push(ev); });
   }
-  all.sort((a, b) => b.ts - a.ts);
-  return json({ trades: all.slice(0, 80) }, 60);
+  evs.forEach((e) => { e.smart = smartSplit(idx, e.main.id); });
+  return json({ updated: Date.now(), cat, q, smartWallets: idx.wallets || 0, events: evs }, 120);
 }
 
-async function search(url) {
-  const q = (url.searchParams.get('q') || '').trim().replace(/^@/, '');
-  if (!q) return json({ results: [] }, 60);
-  if (isSol(q)) return json({ results: [{ w: q, chain: 'sol', name: null, img: '' }] }, 300);
-  if (isAddr(q)) {
-    const lb = await get(`${PM}/leaderboard?time_period=all&user=${q}`, 900).catch(() => null);
-    const l = pmData(lb) || {};
-    return json({ results: [{ w: q.toLowerCase(), name: l.user_name || null, img: l.profile_image || '', pnl: l.pnl != null ? l.pnl : null }] }, 300);
-  }
-  const d = await get(`${GAMMA}/public-search?q=${encodeURIComponent(q)}&search_profiles=true&limit_per_type=8`, 300);
-  const ps = (d.profiles || []).filter((p) => p.proxyWallet).map((p) => ({ w: p.proxyWallet.toLowerCase(), name: p.name || p.pseudonym, img: p.profileImage || '', exact: (p.name || '').toLowerCase() === q.toLowerCase() }));
-  ps.sort((a, b) => b.exact - a.exact);
-  return json({ results: ps }, 300);
-}
-
-
-// ---------- Solana (Jupiter Prediction) social layer ----------
-const isSol = (s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s || '');
-const U = (x) => (x == null || x === '' ? null : Number(x) / 1e6);
-const SOLP = { week: 'weekly', weekly: 'weekly', month: 'monthly', monthly: 'monthly', all: 'all_time', all_time: 'all_time' };
-async function solBoard(period) {
-  const d = await get(`${JUP}/leaderboards?period=${period}&metric=pnl&limit=100`, 300);
-  return (d.data || []).filter((r) => +r.realizedPnlUsd > 0).map((r, i) => ({ rank: i + 1, w: r.ownerPubkey, pnl: U(r.realizedPnlUsd), vol: U(r.totalVolumeUsd),
-    n: +r.predictionsCount || 0, wins: +r.correctPredictions || 0, losses: +r.wrongPredictions || 0, wr: parseFloat(r.winRatePct) || 0 }));
-}
-async function solSmart() {
-  const ps = ['all_time', 'monthly', 'weekly'];
-  const bs = await Promise.all(ps.map((p) => solBoard(p).catch(() => [])));
-  const m = new Map();
-  bs.forEach((b, j) => b.forEach((r) => { const x = m.get(r.w) || { w: r.w }; x[ps[j]] = r; m.set(r.w, x); }));
-  return m;
-}
-async function solLb(url) {
-  const period = SOLP[(url.searchParams.get('period') || 'weekly').toLowerCase()] || 'weekly';
-  const limit = Math.min(+url.searchParams.get('limit') || 50, 100);
-  const [rows, all] = await Promise.all([solBoard(period), period === 'all_time' ? null : solBoard('all_time').catch(() => [])]);
-  const allMap = new Map((all || rows).map((r) => [r.w, r]));
-  return json({ period, rows: rows.slice(0, limit).map((r) => Object.assign(r, { all: allMap.has(r.w) ? allMap.get(r.w).pnl : null, allRank: allMap.has(r.w) ? allMap.get(r.w).rank : null })) }, 300);
-}
-const solTrade = (t, smart) => ({ chain: 'sol', w: t.ownerPubkey, title: t.eventTitle, market: t.marketTitle, side: t.side, action: t.action, price: U(t.priceUsd), usd: U(t.amountUsd),
-  ts: t.timestamp, img: t.eventImageUrl || '', mid: t.marketId, eid: t.eventId, smart: smart && smart.has(t.ownerPubkey) ? 1 : 0 });
-function solFill(h) {
-  // one history row -> trade, only real fills
+// ---------- history helpers ----------
+function fill(h) {
   const filled = Number(h.filledContractsDecimal || 0), avg = U(h.avgFillPriceUsd);
   if (!(filled > 0) || !avg) return null;
   const mm = h.marketMetadata || {}, em = h.eventMetadata || {};
-  return { chain: 'sol', w: h.ownerPubkey, title: em.title || mm.title, market: mm.title, side: h.isYes ? 'yes' : 'no', action: h.isBuy ? 'buy' : 'sell', price: avg,
-    usd: U(h.totalCostUsd) || filled * avg, ts: h.timestamp, img: em.imageUrl || '', mid: h.marketId, eid: h.eventId, tx: h.signature, smart: 1 };
+  return { w: h.ownerPubkey, title: em.title || mm.title, market: mm.title, side: h.isYes ? 'yes' : 'no', action: h.isBuy ? 'buy' : 'sell', price: avg, size: filled,
+    usd: U(h.totalCostUsd) || filled * avg, ts: h.timestamp, img: em.imageUrl || '', mid: h.marketId, eid: h.eventId, tx: h.signature };
 }
-async function solFeed(url) {
-  const ws = (url.searchParams.get('w') || '').split(',').filter(isSol).slice(0, 10);
-  const smart = await solSmart().catch(() => new Map());
+const tradeRow = (t, smart) => ({ w: t.ownerPubkey, title: t.eventTitle, market: t.marketTitle, side: t.side, action: t.action, price: U(t.priceUsd), usd: U(t.amountUsd),
+  size: U(t.priceUsd) ? U(t.amountUsd) / U(t.priceUsd) : null, ts: t.timestamp, img: t.eventImageUrl || '', mid: t.marketId, eid: t.eventId, tx: null, smart: smart && smart.has(t.ownerPubkey) ? 1 : 0 });
+
+// ---------- battle ----------
+async function battle(url, ctx) {
+  const id = url.searchParams.get('m');
+  if (!id) return json({ error: 'm required' }, 10, 400);
+  const fol = (url.searchParams.get('f') || '').split(',').filter(isSol).slice(0, 10);
+  const m = await get(`${JUP}/markets/${encodeURIComponent(id)}`, 30);
+  let ev = null;
+  try { const e = await get(`${JUP}/events/${encodeURIComponent(m.eventId)}`, 300); ev = e.data || e; } catch (e) {}
+  const [idx, smart] = await Promise.all([getIndex(ctx).catch(() => ({ markets: {} })), smartMap().catch(() => new Map())]);
+  const x = idx.markets[id] || { yes: [], no: [] };
+  const holders = { yes: x.yes.slice(), no: x.no.slice() };
+  const have = new Set(holders.yes.concat(holders.no).map((r) => r.w));
+  // followed wallets that aren't in the smart index: read their positions directly
+  const extra = fol.filter((w) => !have.has(w));
+  const ps = await Promise.all(extra.map((w) => get(`${JUP}/positions?ownerPubkey=${w}`, 120, 2).then((d) => ({ w, d })).catch(() => null)));
+  ps.forEach((r) => r && ((r.d && r.d.data) || []).forEach((p) => { if (p.marketId === id) holders[p.isYes ? 'yes' : 'no'].push(posRow(p, r.w, { rank: null })); }));
+  // recent fills on this market: histories of the biggest holders + the global live trade feed
+  const top = holders.yes.concat(holders.no).sort((a, b) => (b.val || 0) - (a.val || 0)).slice(0, 8).map((r) => r.w);
+  const [hs, g] = await Promise.all([
+    Promise.all(top.map((w) => get(`${JUP}/history?ownerPubkey=${w}&start=0&end=60`, 120, 2).catch(() => null))),
+    get(`${JUP}/trades`, 20).catch(() => ({ data: [] }))
+  ]);
+  const trades = [], seen = new Set();
+  hs.forEach((h) => ((h && h.data) || []).forEach((r) => { if (r.marketId !== id) return; const t = fill(r); if (t && !seen.has(t.tx)) { seen.add(t.tx); trades.push(t); } }));
+  (g.data || []).filter((t) => t.marketId === id).forEach((t) => trades.push(tradeRow(t, smart)));
+  trades.sort((a, b) => b.ts - a.ts);
+  const sm = slimMarket(m);
+  const evs = ev ? slimEvent(ev, m) : { title: m.title };
+  const rk = (w) => { const s = smart.get(w); return s && s.all_time ? s.all_time.rank : null; };
+  ['yes', 'no'].forEach((k) => holders[k].forEach((r) => { r.rank = r.rank || rk(r.w); r.smart = smart.has(r.w) ? 1 : 0; }));
+  return json({ updated: Date.now(), market: sm, event: evs, holders, trades: trades.slice(0, 40), smartWallets: idx.wallets || 0 }, 60);
+}
+
+// ---------- feed ----------
+async function feed(url) {
+  const ws = (url.searchParams.get('w') || '').split(',').filter(isSol).slice(0, 12);
+  const smart = await smartMap().catch(() => new Map());
   const out = [];
   const g = await get(`${JUP}/trades`, 20).catch(() => ({ data: [] }));
-  (g.data || []).forEach((t) => out.push(solTrade(t, smart)));
-  const hs = await Promise.all(ws.map((w) => get(`${JUP}/history?ownerPubkey=${w}&start=0&end=40`, 60).catch(() => null)));
+  (g.data || []).forEach((t) => out.push(tradeRow(t, smart)));
+  const hs = await Promise.all(ws.map((w) => get(`${JUP}/history?ownerPubkey=${w}&start=0&end=30`, 90, 2).catch(() => null)));
   const seen = new Set(out.map((t) => t.w + t.ts + t.mid));
-  hs.forEach((h) => (h && h.data || []).forEach((x) => { const t = solFill(x); if (t && !seen.has(t.w + t.ts + t.mid)) { seen.add(t.w + t.ts + t.mid); out.push(t); } }));
+  hs.forEach((h) => ((h && h.data) || []).forEach((x) => { const t = fill(x); if (t && !seen.has(t.w + t.ts + t.mid)) { seen.add(t.w + t.ts + t.mid); t.smart = smart.has(t.w) ? 1 : 0; out.push(t); } }));
   out.sort((a, b) => b.ts - a.ts);
-  return json({ trades: out.slice(0, 120) }, 20);
+  return json({ trades: out.slice(0, 150) }, 30);
 }
-function solPos(p) {
+
+// ---------- trader ----------
+function openPos(p) {
   const em = p.eventMetadata || {}, mm = p.marketMetadata || {};
-  const t = em.title && mm.title && !/^(yes|no)$/i.test(mm.title) && mm.title !== em.title ? em.title + ' · ' + mm.title : (em.title || mm.title);
-  return { title: t, outcome: p.isYes ? 'Yes' : 'No', size: Number(p.contractsDecimal || 0), total: Number(p.contractsDecimal || 0), avg: U(p.avgPriceUsd), price: U(p.markPriceUsd),
-    val: U(p.valueUsd), cost: U(p.sizeUsd || p.totalCostUsd), pnl: U(p.pnlUsd), pct: p.pnlUsdPercent, last: p.updatedAt, mid: p.marketId, eid: p.eventId, icon: em.imageUrl || '', status: mm.status };
+  return { title: mtitle(em, mm), outcome: p.isYes ? 'Yes' : 'No', size: Number(p.contractsDecimal || 0), avg: U(p.avgPriceUsd), price: U(p.markPriceUsd),
+    val: U(p.valueUsd), cost: U(p.totalCostUsd || p.sizeUsd), pnl: U(p.pnlUsd), pct: p.pnlUsdPercent != null ? Number(p.pnlUsdPercent) : null, last: p.updatedAt, mid: p.marketId, status: mm.status };
 }
-async function solTrader(url) {
+async function trader(url) {
   const w = (url.searchParams.get('w') || '').trim();
-  if (!isSol(w)) return json({ error: 'w must be a Solana address' }, 10, 400);
+  if (!isSol(w)) return json({ error: 'w must be a Solana wallet address' }, 10, 400);
   const errs = [];
   const g = (u, ttl) => get(u, ttl).catch((e) => { errs.push(e.message); return null; });
   const [prof, pos, h1, h2, smart] = await Promise.all([
     g(`${JUP}/profiles/${w}`, 120), g(`${JUP}/positions?ownerPubkey=${w}`, 60),
     g(`${JUP}/history?ownerPubkey=${w}&start=0&end=100`, 120), g(`${JUP}/history?ownerPubkey=${w}&start=100&end=200`, 300),
-    solSmart().catch(() => new Map())
+    smartMap().catch(() => new Map())
   ]);
   const p = prof || {};
   const hist = [].concat((h1 && h1.data) || [], (h2 && h2.data) || []);
-  // realized pnl per close event -> daily cumulative curve
+  // realized PnL per closing event -> cumulative daily curve anchored to the profile's all-time realized PnL
   const closes = hist.filter((x) => x.realizedPnl != null && x.realizedPnl !== '').map((x) => ({ ts: x.timestamp, pnl: U(x.realizedPnl), x }));
   closes.sort((a, b) => a.ts - b.ts);
   const allPnl = U(p.realizedPnlUsd);
   const seen = closes.reduce((s, c) => s + c.pnl, 0);
-  let run = (allPnl != null ? allPnl : seen) - seen; const byDay = new Map();
+  const start = (allPnl != null ? allPnl : seen) - seen;
+  let run = start; const byDay = new Map();
   closes.forEach((c) => { run += c.pnl; byDay.set(Math.floor(c.ts / 86400) * 86400, run); });
   const daily = [...byDay.entries()].map(([t, v]) => [t, Math.round(v * 100) / 100]);
-  if (daily.length < 3) daily.length = 0;
-  if (daily.length) daily.unshift([daily[0][0] - 86400, Math.round(((allPnl != null ? allPnl : seen) - seen) * 100) / 100]);
-  const res = (c) => { const mm = c.x.marketMetadata || {}, em = c.x.eventMetadata || {}; return { title: em.title && mm.title && !/^(yes|no)$/i.test(mm.title) ? em.title + ' · ' + mm.title : (em.title || mm.title), outcome: c.x.isYes ? 'Yes' : 'No', avg: U(c.x.avgFillPriceUsd), rpnl: c.pnl, last: c.ts, total: Number(c.x.contractsDecimal || 0) }; };
+  if (daily.length) daily.unshift([daily[0][0] - 86400, Math.round(start * 100) / 100]);
+  const res = (c) => { const mm = c.x.marketMetadata || {}, em = c.x.eventMetadata || {}; return { title: mtitle(em, mm), outcome: c.x.isYes ? 'Yes' : 'No', avg: U(c.x.avgFillPriceUsd), rpnl: c.pnl, last: c.ts, total: Number(c.x.filledContractsDecimal || c.x.contractsDecimal || 0), tx: c.x.signature, mid: c.x.marketId }; };
   const wins = closes.filter((c) => c.pnl > 0).sort((a, b) => b.pnl - a.pnl).slice(0, 8).map(res);
   const losses = closes.filter((c) => c.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, 8).map(res);
-  const TYPES = { order_filled: 'TRADE', payout_claimed: 'REDEEM', position_lost: 'LOST', position_won: 'WON' };
+  const TYPES = { order_filled: 'TRADE', payout_claimed: 'CLAIM', position_lost: 'LOST', position_won: 'WON' };
   const activity = hist.map((x) => {
-    const t = TYPES[x.eventType]; const f = solFill(x);
+    const t = TYPES[x.eventType]; const f = fill(x);
     if (!t && !f) return null;
     const mm = x.marketMetadata || {}, em = x.eventMetadata || {};
-    return { type: f ? 'TRADE' : t, side: x.isBuy ? 'BUY' : 'SELL', title: em.title && mm.title && !/^(yes|no)$/i.test(mm.title) ? em.title + ' · ' + mm.title : (em.title || mm.title), outcome: x.isYes ? 'Yes' : 'No',
+    return { type: f ? 'TRADE' : t, side: x.isBuy ? 'BUY' : 'SELL', title: mtitle(em, mm), outcome: x.isYes ? 'Yes' : 'No', mid: x.marketId,
       size: Number(x.filledContractsDecimal || x.contractsDecimal || 0), usd: f ? f.usd : U(x.payoutAmountUsd), price: f ? f.price : null, ts: x.timestamp, tx: x.signature };
   }).filter(Boolean);
   const sm = smart.get(w) || {};
-  const rk = (k) => (sm[k] ? { rank: sm[k].rank, pnl: sm[k].pnl, vol: sm[k].vol } : { rank: null, pnl: null, vol: null });
-  const open = ((pos && pos.data) || []).map(solPos).sort((a, b) => (b.val || 0) - (a.val || 0));
-  return json({ chain: 'sol', w, name: null, img: '', joined: hist.length ? hist[hist.length - 1].timestamp : null,
-    allPnl, volume: U(p.totalVolumeUsd), value: U(p.totalPositionsValueUsd), trades: +p.predictionsCount || null, wins_n: +p.correctPredictions || 0, losses_n: +p.wrongPredictions || 0,
-    biggestWin: wins.length ? wins[0].rpnl : null, daily, ranks: { week: rk('weekly'), month: rk('monthly'), all: rk('all_time') },
+  const rk = (k) => (sm[k] ? { rank: sm[k].rank, pnl: sm[k].pnl, vol: sm[k].vol, wr: sm[k].wr, n: sm[k].n } : { rank: null, pnl: null, vol: null });
+  const open = ((pos && pos.data) || []).map(openPos).sort((a, b) => (b.val || 0) - (a.val || 0));
+  const nW = +p.correctPredictions || 0, nL = +p.wrongPredictions || 0;
+  return json({ w, joined: hist.length ? hist[hist.length - 1].timestamp : null, histN: hist.length,
+    allPnl, volume: U(p.totalVolumeUsd), value: U(p.totalPositionsValueUsd), predictions: +p.predictionsCount || null, trades: +p.trades || null,
+    wins_n: nW, losses_n: nL, winRate: nW + nL ? nW / (nW + nL) * 100 : null,
+    biggestWin: wins.length ? wins[0].rpnl : null, daily, ranks: { week: rk('weekly'), month: rk('monthly'), all: rk('all_time') }, smart: smart.has(w),
     open, wins, losses, activity, errors: errs, notFound: !prof }, errs.length ? 15 : 120);
 }
-async function solIndex() {
-  // positions of the top Solana prediction traders, grouped by Jupiter market (max ~45 wallets: Pages subrequest budget)
-  const smart = await solSmart();
-  const ws = [...smart.values()].map((x) => ({ w: x.w, pnl: Math.max((x.all_time || {}).pnl || 0, (x.monthly || {}).pnl || 0, (x.weekly || {}).pnl || 0) }))
-    .sort((a, b) => b.pnl - a.pnl).slice(0, 44);
-  const markets = {}, events = {};
-  for (let i = 0; i < ws.length; i += 15) {
-    const rs = await Promise.all(ws.slice(i, i + 15).map((x) => get(`${JUP}/positions?ownerPubkey=${x.w}`, 300, 2).then((d) => ({ x, d })).catch(() => null)));
-    rs.forEach((r) => r && ((r.d && r.d.data) || []).forEach((p) => {
-      if ((p.marketMetadata || {}).status && p.marketMetadata.status !== 'open') return;
-      const m = markets[p.marketId] || (markets[p.marketId] = { yes: [], no: [] });
-      const row = { w: r.x.w, chain: 'sol', smartPnl: r.x.pnl, amt: Number(p.contractsDecimal || 0), avg: U(p.avgPriceUsd), val: U(p.valueUsd), pnl: U(p.pnlUsd) };
-      m[p.isYes ? 'yes' : 'no'].push(row);
-      events[p.eventId] = (events[p.eventId] || 0) + 1;
-    }));
+
+// ---------- search (Jupiter traders + markets) ----------
+async function search(url) {
+  const q = (url.searchParams.get('q') || '').trim();
+  if (!q) return json({ traders: [], markets: [] }, 60);
+  const traders = [];
+  if (isSol(q)) {
+    const p = await get(`${JUP}/profiles/${q}`, 120).catch(() => null);
+    if (p) traders.push({ w: q, exact: true, pnl: U(p.realizedPnlUsd), vol: U(p.totalVolumeUsd), n: +p.predictionsCount || 0 });
+  } else if (q.length >= 3) {
+    // Jupiter traders have no usernames: match the query against wallet addresses on the leaderboards
+    const combos = [['all_time', 'pnl'], ['monthly', 'pnl'], ['weekly', 'pnl'], ['all_time', 'volume'], ['all_time', 'win_rate']];
+    const bs = await Promise.all(combos.map(([p, m]) => board(p, m).catch(() => ({ rows: [] }))));
+    const seen = new Set(), ql = q.toLowerCase();
+    bs.forEach((b) => b.rows.forEach((r) => { if (!seen.has(r.w) && r.w.toLowerCase().includes(ql)) { seen.add(r.w); traders.push({ w: r.w, pnl: r.pnl, vol: r.vol, n: r.n }); } }));
   }
-  return json({ updated: Date.now(), wallets: ws.length, markets, events }, 600);
+  let markets = [];
+  if (!isSol(q)) {
+    const d = await get(`${JUP}/events/search?query=${encodeURIComponent(q)}&limit=8&includeMarkets=true`, 120).catch(() => ({ data: [] }));
+    markets = (d.data || []).map((e) => { const m = pickMain(e.markets, { markets: {} }); return m ? { id: m.marketId, title: (e.metadata || {}).title, market: m.title, yes: m.pricing.buyYesPriceUsd, img: (e.metadata || {}).imageUrl } : null; }).filter(Boolean);
+  }
+  return json({ traders: traders.slice(0, 20), markets }, 120);
 }
+
+async function indexRoute(ctx) { return json(await getIndex(ctx), 300); }
 
 export async function onRequestGet(ctx) {
   const url = new URL(ctx.request.url);
   const route = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
   const cache = caches.default;
-  const ku = new URL(url.toString()); ku.searchParams.set('__v', '3');
+  const ku = new URL(url.toString()); ku.searchParams.set('__v', VER);
   const key = new Request(ku.toString(), { method: 'GET' });
   const hit = await cache.match(key);
   if (hit) return hit;
+  const R = { markets: listMarkets, battle, lb, feed, trader, search, index: (u, c) => indexRoute(c) };
   let res;
   try {
-    if (route === 'markets') res = await listMarkets(url);
-    else if (route === 'battle') res = await battle(url);
-    else if (route === 'leaderboard') res = await leaderboard(url);
-    else if (route === 'cards') res = await cards(url);
-    else if (route === 'trader') res = await trader(url);
-    else if (route === 'feed') res = await feed(url);
-    else if (route === 'search') res = await search(url);
-    else if (route === 'sol-lb') res = await solLb(url);
-    else if (route === 'sol-feed') res = await solFeed(url);
-    else if (route === 'sol-trader') res = await solTrader(url);
-    else if (route === 'sol-index') res = await solIndex();
-    else res = json({ error: 'unknown route', routes: ['markets', 'battle', 'leaderboard', 'cards', 'trader', 'feed', 'search', 'sol-lb', 'sol-feed', 'sol-trader', 'sol-index'] }, 60, 404);
+    res = R[route] ? await R[route](url, ctx) : json({ error: 'unknown route', routes: Object.keys(R) }, 60, 404);
   } catch (e) {
     return json({ error: String(e && e.message || e) }, 5, 502);
   }

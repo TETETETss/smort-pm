@@ -1,18 +1,18 @@
 /* SMORT.PM shared data layer: API client, follows, formatters, avatars. */
 (function () {
   var SM = window.SM = {};
+  // Default follows: top 10 Solana wallets by all-time realized PnL on the Jupiter Prediction leaderboard (snapshot 8 Dec 2026)
   var DEFAULTS = [
-    ['0x9d84ce0306f8551e02efef1680475fc0f1dc1344', 'ImJustKen'], ['0xed107a85a4585a381e48c7f7ca4144909e7dd2e5', 'elmcap2'],
-    ['0xbaa2bcb5439e985ce4ccf815b4700027d1b92c73', 'denizz'], ['0x44c1dfe43260c94ed4f1d00de2e1f80fb113ebc1', 'aenews2'],
-    ['0x7c3db723f1d4d8cb9c550095203b686cb11e5c6b', 'Car'], ['0xf2f6af4f27ec2dcf4072095ab804016e14cd5817', 'gopfan2'],
-    ['0x6bab41a0dc40d6dd4c1a915b8c01969479fd1292', 'Dropper'], ['0xd1acd3925d895de9aec98ff95f3a30c5279d08d5', 'Kickstand7'],
-    ['0x8a4c788f043023b8b28a762216d037e9f148532b', 'occasionalAwareness'], ['0x5a218c7ad04135830a45c41aaed7294df7809318', 'balthazar']
-  ].map(function (x) { return { w: x[0], name: x[1] }; });
+    'ArmhM8HaamfqKGWQn2nT9qrT1QD5RGUEdPKqHZi3ft6Z', 'CdzvU3te3u5jJpcKVp769Jcwr9Dd5HNeSh8AVWWSpS5d', 'H3gffk3KcEVgApWHaWB652hAJ2Q2BVcpNPN369im4os1',
+    '8ENsLfnjCbGUrbUQextd3vEJw6Ccyyr79AAtpkfRqyt6', '9nY6W3YeGeNLLLGRAxv3hthmuCGzQVTbZ96pDonGXYro', 'Deo99eYqaMgV6YRd5bDsdWnL7eDxAwtyW6o4Wu2AGJEm',
+    'EYdEnNW438Dc3xWxBFFegkHnJQgrPDab524wJBVv94hX', '2xGcfVFjqVeJTvjHQX6tYautbVaZwMrQbSmLh8JGGirC', '89za7Y7JMUAGLWNMv9QMS2sQy7DCLLsrj11XWhyGHKUH',
+    'GxKfHdhsKvz6boyAyPDMjzfsEUCBNrACczWdNvB5mb4U'
+  ].map(function (w) { return { w: w, name: null }; });
   SM.DEFAULTS = DEFAULTS;
   SM.isSol = function (w) { return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w || ''); };
-  SM.norm = function (w) { w = (w || '').trim(); return SM.isSol(w) ? w : w.toLowerCase(); };
-  SM.explorer = function (w) { return SM.isSol(w) ? 'https://solscan.io/account/' + w : 'https://polymarket.com/profile/' + w; };
-  SM.chainTag = function (w) { return SM.isSol(w) ? '◎ Solana' : 'Polymarket'; };
+  SM.norm = function (w) { return (w || '').trim(); };
+  SM.explorer = function (w) { return 'https://solscan.io/account/' + w; };
+  SM.txUrl = function (sig, w) { return sig ? 'https://solscan.io/tx/' + sig : 'https://solscan.io/account/' + w; };
 
   /* ---------- api ---------- */
   var memo = {};
@@ -24,17 +24,25 @@
     return p;
   };
 
-  /* ---------- follows ---------- */
-  function key() { var pk = window.SmortWallet && SmortWallet.pubkey; return 'smort.follows.' + (pk || 'default'); }
+  /* ---------- follows (localStorage, per Phantom wallet) ---------- */
+  var FV = 'smort.follows.v2.';
+  (function migrate() {
+    // earlier versions stored follows under smort.follows.<key>; reset them so everyone gets the Jupiter defaults
+    try {
+      for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (k && ((k.indexOf('smort.follows.') === 0 && k.indexOf(FV) !== 0) || k === 'smort.solseeded')) localStorage.removeItem(k); }
+    } catch (e) {}
+  })();
+  function key() { var pk = window.SmortWallet && SmortWallet.pubkey; return FV + (pk || 'default'); }
   function read(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
   SM.follows = function () {
     var k = key(), v = read(k);
-    if (!v) { v = read('smort.follows.default') || DEFAULTS.slice(); try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-    return v;
+    if (!v) { v = read(FV + 'default') || DEFAULTS.slice(); try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+    return v.filter(function (f) { return SM.isSol(f.w); });
   };
   SM.isFollowing = function (w) { w = SM.norm(w); return SM.follows().some(function (f) { return f.w === w; }); };
   SM.setFollow = function (w, name, on) {
-    w = SM.norm(w); var list = SM.follows().filter(function (f) { return f.w !== w; });
+    w = SM.norm(w); if (!SM.isSol(w)) return SM.follows();
+    var list = SM.follows().filter(function (f) { return f.w !== w; });
     if (on) list.push({ w: w, name: name || null });
     try { localStorage.setItem(key(), JSON.stringify(list)); } catch (e) {}
     document.dispatchEvent(new CustomEvent('smort:follows'));
@@ -42,20 +50,6 @@
   };
   SM.toggleFollow = function (w, name) { var on = !SM.isFollowing(w); SM.setFollow(w, name, on); return on; };
   SM.followAddrs = function () { return SM.follows().map(function (f) { return f.w; }); };
-  SM.followPm = function () { return SM.followAddrs().filter(function (w) { return !SM.isSol(w); }); };
-  SM.followSol = function () { return SM.followAddrs().filter(SM.isSol); };
-  // first visit: also follow the top 5 Solana (Jupiter) traders this week
-  SM.seedSol = function () {
-    if (read('smort.solseeded')) return Promise.resolve(false);
-    return SM.api('sol-lb?period=all_time&limit=100').then(function (d) {
-      var k = key(), list = SM.follows();
-      (d.rows || []).filter(function (r) { return r.n >= 20 && r.wr >= 55; }).slice(0, 5).forEach(function (r) { if (!list.some(function (f) { return f.w === r.w; })) list.push({ w: r.w, name: null }); });
-      try { localStorage.setItem(k, JSON.stringify(list)); localStorage.setItem('smort.solseeded', '1'); } catch (e) {}
-      document.dispatchEvent(new CustomEvent('smort:follows'));
-      return true;
-    }).catch(function () { return false; });
-  };
-  SM.solIndex = function () { return SM.api('sol-index').catch(function () { return { markets: {}, events: {} }; }); };
 
   /* ---------- bookmarks / hidden ---------- */
   SM.store = function (name) {
@@ -82,27 +76,19 @@
     return s < 60 ? Math.round(s) + 's' : s < 3600 ? Math.round(s / 60) + 'm' : s < 86400 ? Math.round(s / 3600) + 'h' : Math.round(s / 86400) + 'd';
   };
   SM.date = function (ts, opt) { return ts ? new Date(ts * 1000).toLocaleDateString('en-US', Object.assign({ month: 'short', day: 'numeric', timeZone: 'America/New_York' }, opt || {})).toUpperCase() : '—'; };
-  SM.short = function (w) { return w ? w.slice(0, 6) + '…' + w.slice(-4) : ''; };
-  SM.name = function (n, w) {
-    if (!n || /^0x[0-9a-f]{40}(-\d+)?$/i.test(n)) return SM.short(w || (n || '').slice(0, 42));
-    return n.length > 22 ? n.slice(0, 20) + '…' : n;
-  };
+  SM.short = function (w) { return w ? w.slice(0, 4) + '…' + w.slice(-4) : ''; };
+  SM.name = function (n, w) { return n ? (n.length > 22 ? n.slice(0, 20) + '…' : n) : SM.short(w); };
   SM.esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
 
-  /* ---------- avatars (real Polymarket image, else deterministic identicon) ---------- */
-  var COLORS = ['#7C5CFF', '#14F195', '#FF5C7A', '#FFB547', '#3BA7FF', '#E35DFF', '#00D1C1', '#FF7A45'];
-  SM.avatar = function (img, w, name) {
+  /* ---------- avatars: deterministic per wallet (Jupiter wallets have no profile pictures) ---------- */
+  SM.avatar = function (img, w) {
     if (img) return img;
-    if (SM.isSol(w)) { var hs = 0; for (var j = 0; j < w.length; j++) hs = (hs * 31 + w.charCodeAt(j)) >>> 0; return '/avatars/a' + String(hs % 24).padStart(2, '0') + '.png'; }
-    var h = 0, s = (w || name || '?'); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-    var c1 = COLORS[h % COLORS.length], c2 = COLORS[(h >> 3) % COLORS.length];
-    var ch = (name && !/^0x/i.test(name) ? name[0] : (w || '?').slice(2, 3)).toUpperCase();
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + c1 + '"/><stop offset="1" stop-color="' + c2 + '"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><text x="32" y="42" font-family="Arial,sans-serif" font-weight="700" font-size="28" text-anchor="middle" fill="#0A0A0F">' + SM.esc(ch) + '</text></svg>';
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    var s = w || '?', hs = 0; for (var j = 0; j < s.length; j++) hs = (hs * 31 + s.charCodeAt(j)) >>> 0;
+    return '/avatars/a' + String(hs % 24).padStart(2, '0') + '.png';
   };
   // broken remote images -> identicon
   document.addEventListener('error', function (e) {
-    var t = e.target; if (t && t.tagName === 'IMG' && !t.dataset.fb) { t.dataset.fb = 1; t.src = SM.avatar('', t.getAttribute('data-w') || t.src, ''); }
+    var t = e.target; if (t && t.tagName === 'IMG' && !t.dataset.fb) { t.dataset.fb = 1; t.src = SM.avatar('', t.getAttribute('data-w') || t.src); }
   }, true);
 
   /* ---------- sparkline paths ---------- */

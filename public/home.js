@@ -2,14 +2,14 @@ class Component extends DCLogic {
   constructor(p) { super(p); this.state = { period: 'week', lb: {}, feed: null, events: null, err: null }; }
   componentDidMount() {
     this.loadLb('week'); this.loadLb('all');
-    this.loadFeed(); SM.seedSol();
+    this.loadFeed();
     setInterval(() => { if (!document.hidden) this.loadFeed(); }, 45000);
     SM.api('markets?n=24&sort=volume').then((d) => this.setState({ events: d.events })).catch((e) => this.setState({ err: e.message }));
     document.addEventListener('smort:follows', () => { this.loadFeed(); this.forceUpdate(); });
     if (window.SmortWallet) SmortWallet.onChange(() => { this.loadFeed(); this.forceUpdate(); });
   }
-  loadLb(p) { SM.api('sol-lb?period=' + (p === 'week' ? 'weekly' : 'all_time') + '&limit=30').then((d) => this.setState({ lb: Object.assign({}, this.state.lb, { [p]: d.rows }) })).catch(() => {}); }
-  loadFeed() { SM.api('sol-feed?w=' + SM.followSol().join(',')).then((d) => this.setState({ feed: d.trades })).catch(() => this.setState({ feed: [] })); }
+  loadLb(p) { SM.api('lb?sort=pnl&limit=30&period=' + (p === 'week' ? 'weekly' : 'all_time')).then((d) => this.setState({ lb: Object.assign({}, this.state.lb, { [p]: d.rows }) })).catch(() => {}); }
+  loadFeed() { SM.api('feed?w=' + SM.followAddrs().join(',')).then((d) => this.setState({ feed: d.trades })).catch(() => this.setState({ feed: [] })); }
   renderVals() {
     const st = this.state, week = st.period === 'week';
     const rows = st.lb[st.period] || [];
@@ -21,7 +21,7 @@ class Component extends DCLogic {
         follow: () => { SM.toggleFollow(r.w, r.name); } };
     });
     // live Solana buys on Jupiter, grouped by market + side; top traders and people you follow first
-    const fol = new Set(SM.followSol()), groups = {};
+    const fol = new Set(SM.followAddrs()), groups = {};
     (st.feed || []).filter((t) => t.action === 'buy').forEach((t) => {
       const k = t.mid + '|' + t.side;
       const g = groups[k] || (groups[k] = { title: t.title + (t.market && !/^(yes|no)$/i.test(t.market) && t.market !== t.title ? ' · ' + t.market : ''), side: t.side, mid: t.mid, usd: 0, px: 0, ts: 0, who: {}, top: 0 });
@@ -32,15 +32,16 @@ class Component extends DCLogic {
       return { side: yes ? 'YES' : 'NO', price: SM.cents(g.px), ago: SM.ago(g.ts), title: g.title, amt: SM.money(g.usd),
         href: 'battle.html?m=' + encodeURIComponent(g.mid),
         sideStyle: yes ? 'background:rgba(20,241,149,.14); color:#14F195' : 'background:rgba(255,92,122,.14); color:#FF8BA0',
-        n: g.top ? g.top + (g.top === 1 ? ' top Solana trader' : ' top Solana traders') : who.length + (who.length === 1 ? ' Solana wallet' : ' Solana wallets'),
+        n: g.top ? g.top + (g.top === 1 ? ' top trader / followed' : ' top traders / followed') : who.length + (who.length === 1 ? ' Solana wallet' : ' Solana wallets'),
         avs: who.slice(0, 4).map((t) => ({ img: SM.avatar('', t.w, ''), w: t.w, name: SM.short(t.w) })) };
     });
     const bm = SM.store('bookmarks');
-    const battles = (st.events || []).filter((e) => e.smart && e.smart.yesN > 0 && e.smart.noN > 0 && e.main.yes >= 50000 && e.main.yes <= 950000)
-      .sort((a, b) => (b.smart.yesUsd + b.smart.noUsd) - (a.smart.yesUsd + a.smart.noUsd)).slice(0, 3).map((e) => SM.battleCard(e, this, bm));
+    const sm = (e) => e.smart.yesUsd + e.smart.noUsd;
+    const pool = (st.events || []).filter((e) => e.smart && e.smart.yesN + e.smart.noN > 0 && e.main.yes >= 20000 && e.main.yes <= 980000);
+    const battles = (pool.length ? pool.sort((a, b) => sm(b) - sm(a)) : (st.events || []).slice()).slice(0, 3).map((e) => SM.battleCard(e, this, bm));
     const on = 'background:#fff; color:#000', off = 'background:transparent; color:#C9C3D9';
     const status = st.err ? 'Could not load markets: ' + st.err
-      : 'Live data: Top Aura and SMORT Buy are Solana wallets trading on Jupiter Prediction (leaderboard + live trade feed). Battles: prices via Jupiter, smart-money split from Polymarket holders of the same markets plus top Jupiter traders.';
+      : 'All data from the Jupiter Prediction API: Top Aura = Jupiter PnL leaderboard; SMORT Buy = live Jupiter buys plus fills by wallets you follow; battles = markets where top Jupiter traders hold open positions (prices, volume and holders from Jupiter).';
     return {
       aura: aura.concat(aura), buys: buys.length > 3 ? buys.concat(buys) : buys, battles, followCount: SM.follows().length,
       auraLabel: week ? 'This Week' : 'All Time', weekStyle: week ? on : off, allStyle: week ? off : on,

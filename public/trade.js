@@ -48,7 +48,7 @@
       link: 'https://jup.ag/prediction',
       title: T.title(),
       img: (m && m.imageUrl) || (T.event && T.event.metadata && T.event.metadata.imageUrl) || '',
-      meta: m ? [cat, 'ENDS ' + ends, 'VIA JUPITER PREDICTION', (m.provider || '').toUpperCase() + ' LIQUIDITY'].filter(Boolean).join(' · ') : (T.error ? 'COULD NOT LOAD MARKET' : 'LOADING…'),
+      meta: m ? [cat, 'ENDS ' + ends, 'JUPITER PREDICTION'].filter(Boolean).join(' · ') : (T.error ? 'COULD NOT LOAD MARKET' : 'LOADING…'),
       badge: T.error ? 'API ERROR · ' + T.error : m ? '● LIVE · ' + (m.status || '').toUpperCase() + (T.event && T.event.volumeUsd ? ' · ' + bigUsd(T.event.volumeUsd) + ' VOL' : '') : '○ CONNECTING TO JUPITER',
       badgeColor: T.error ? '#FF8BA0' : '#14F195', badgeBorder: T.error ? 'rgba(255,92,122,.4)' : 'rgba(20,241,149,.4)',
       yesNow: cents(yesP), noNow: cents(noP),

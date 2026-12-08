@@ -3,22 +3,11 @@ class Component extends DCLogic {
   constructor(p) { super(p); this.state = { range: 'all', cal: 'daily', res: 'wins', d: null, err: null, w: null, mOff: 0, yOff: 0, nAct: 12, copied: '' }; }
   componentDidMount() {
     const q = (new URLSearchParams(location.search).get('w') || '').trim();
-    const go = (w) => { this.setState({ w }); SM.api('trader?w=' + w).then((d) => { this.setState({ d }); document.title = 'SMORT.PM — ' + SM.name(d.name, d.w); if ((d.errors || []).some((e) => /positions/.test(e))) this.directPositions(w); }).catch((e) => this.setState({ err: e.message })); };
-    const goSol = (w) => { this.setState({ w }); SM.api('sol-trader?w=' + w).then((d) => { this.setState({ d }); document.title = 'SMORT.PM — ' + SM.short(w); }).catch((e) => this.setState({ err: e.message })); };
-    if (SM.isSol(q)) goSol(q);
-    else if (/^0x[0-9a-fA-F]{40}$/.test(q)) go(q.toLowerCase());
-    else if (q) SM.api('search?q=' + encodeURIComponent(q)).then((r) => { const x = (r.results || []).find((p) => p.exact) || r.results[0]; if (x) go(x.w); else this.setState({ err: 'No Polymarket profile named "' + q + '"' }); }).catch((e) => this.setState({ err: e.message }));
+    const go = (w) => { this.setState({ w }); SM.api('trader?w=' + w).then((d) => { this.setState({ d }); document.title = 'SMORT.PM — ' + SM.short(w); }).catch((e) => this.setState({ err: e.message })); };
+    if (SM.isSol(q)) go(q);
+    else if (q) SM.api('search?q=' + encodeURIComponent(q)).then((r) => { const x = (r.traders || [])[0]; if (x) go(x.w); else this.setState({ err: 'No Jupiter trader matches "' + q + '"' }); }).catch((e) => this.setState({ err: e.message }));
     else go((SM.follows()[0] || SM.DEFAULTS[0]).w);
     document.addEventListener('smort:follows', () => this.forceUpdate());
-  }
-  directPositions(w) {
-    // edge proxy got rate-limited on /v2/positions: read it straight from Polymarket (CORS-enabled) in the browser
-    const PM = 'https://data-api.polymarket.com/v2/positions?user=' + w;
-    const pos = (r) => ({ title: r.title, outcome: r.outcome, size: r.current_size, total: r.total_size, avg: r.avg_price, price: r.current_price, val: r.current_value, rpnl: r.realized_pnl, pnl: r.total_pnl, pct: r.percent_pnl, last: r.last_event_at });
-    const f = (q) => fetch(PM + q).then((r) => r.json()).then((j) => (j.data || []).map(pos)).catch(() => []);
-    f('&status=OPEN&sort_by=CURRENT_VALUE&limit=25').then((open) => { this.state.d.open = open; this.forceUpdate(); })
-      .then(() => f('&status=CLOSED&sort_by=REALIZED_PNL&sort_direction=DESC&limit=8')).then((wins) => { this.state.d.wins = wins; this.forceUpdate(); })
-      .then(() => f('&status=CLOSED&sort_by=REALIZED_PNL&sort_direction=ASC&limit=8')).then((losses) => { this.state.d.losses = losses; this.forceUpdate(); });
   }
   renderVals() {
     const S = this.state, d = S.d || {}, w = d.w || S.w || '';
@@ -84,28 +73,28 @@ class Component extends DCLogic {
     const acts = (d.activity || []).slice(0, S.nAct).map((a) => {
       const t = a.type === 'TRADE' ? (a.side === 'BUY' ? 'Buy' : 'Sell') : a.type === 'REDEEM' ? 'Claim' : (a.type || '').charAt(0) + (a.type || '').slice(1).toLowerCase();
       const st = t === 'Buy' ? 'background:rgba(20,241,149,.14); color:#14F195' : t === 'Sell' ? 'background:rgba(255,92,122,.14); color:#FF8BA0' : 'background:rgba(255,255,255,.1); color:#E8ECE4';
-      return { type: t, typeStyle: st, market: a.title, side: (a.outcome || '—').toUpperCase().slice(0, 12), sideColor: /^no$/i.test(a.outcome) ? '#FF8BA0' : '#14F195', outcome: a.type === 'TRADE' ? 'Trade' : a.type,
-        shares: a.size != null ? Math.round(a.size).toLocaleString() : '—', price: a.price ? SM.cents(a.price) : '—', usdc: a.usd != null ? '$' + Math.round(a.usd).toLocaleString() : '—', time: SM.ago(a.ts) + ' ago' };
+      return { type: t, typeStyle: st, market: a.title, side: (a.outcome || '—').toUpperCase().slice(0, 12), sideColor: /^no$/i.test(a.outcome) ? '#FF8BA0' : '#14F195', outcome: a.type === 'TRADE' ? 'Trade' : a.type.charAt(0) + a.type.slice(1).toLowerCase(),
+        shares: a.size != null ? Math.round(a.size).toLocaleString() : '—', price: a.price ? SM.cents(a.price) : '—', usdc: a.usd != null ? '$' + Math.round(a.usd).toLocaleString() : '—', time: SM.ago(a.ts) + ' ago', tx: SM.txUrl(a.tx, w) };
     });
     const green = Object.values(dayMap).filter((x) => x > 0).length, nz = Object.values(dayMap).filter((x) => x !== 0).length;
     const worst = d.losses && d.losses[0] ? d.losses[0].rpnl : null;
     const fol = w && SM.isFollowing(w);
-    const nm = S.d ? SM.name(d.name, w) : (S.err ? 'Trader not found' : 'Loading…');
+    const nm = S.d ? SM.short(w) : (S.err ? 'Trader not found' : 'Loading…');
     return {
-      w, name: nm, pfp: SM.avatar(d.img, w, d.name), verStyle: d.verified ? '' : 'display:none',
-      sub: w ? SM.short(w) + (d.joined ? ' · joined ' + SM.date(d.joined, { year: 'numeric' }).toLowerCase() : '') + (d.views ? ' · ' + d.views.toLocaleString() + ' profile views' : '') : '',
-      xHref: d.x ? 'https://x.com/' + d.x : '#', xStyle: d.x ? '' : 'display:none !important;',
-      pmHref: SM.explorer(w), exLabel: SM.isSol(w) ? 'Open on Solscan' : 'Open on Polymarket', lbSub: SM.isSol(w) ? '◎ Jupiter Prediction (Solana) PnL leaderboards' : 'Polymarket PnL leaderboards',
+      w, name: nm, pfp: SM.avatar('', w), verStyle: 'display:none',
+      sub: w ? w + (d.joined ? ' · first seen ' + SM.date(d.joined, { year: 'numeric' }).toLowerCase() : '') + (d.smart ? ' · ◎ Jupiter top trader' : '') : '',
+      xHref: '#', xStyle: 'display:none !important;',
+      pmHref: SM.explorer(w), exLabel: 'Open on Solscan', lbSub: '◎ Jupiter Prediction PnL leaderboards (top 100 per period)',
       copy: () => { navigator.clipboard && navigator.clipboard.writeText(w); window.SmortWallet && SmortWallet.toast('Address copied: ' + w, 2500); },
       allPnl: d.allPnl != null ? SM.money(d.allPnl, true) : '…', allColor: SM.pnlColor(d.allPnl || 0), bestWin: d.biggestWin ? SM.money(d.biggestWin, true) : '—',
       stats: [
-        { label: 'PORTFOLIO', value: d.value != null ? SM.money(d.value) : '—', sub: (d.open || []).length + (d.open && d.open.length >= 25 ? '+' : '') + ' open positions' },
-        { label: 'VOLUME', value: d.volume ? SM.money(d.volume) : '—', sub: 'all time' },
-        { label: d.chain === 'sol' ? 'PREDICTIONS' : 'TRADES', value: d.trades ? d.trades.toLocaleString() : '—', sub: d.chain === 'sol' ? (d.wins_n || 0) + 'W ' + (d.losses_n || 0) + 'L on Jupiter' : 'on Polymarket' },
-        { label: 'MONTH PNL', value: rk.month && rk.month.pnl != null ? SM.money(rk.month.pnl, true) : '—', sub: rk.month && rk.month.rank ? 'rank #' + rk.month.rank.toLocaleString() : '' }
+        { label: 'PORTFOLIO', value: d.value != null ? SM.money(d.value) : '—', sub: (d.open || []).length + ' open positions' },
+        { label: 'VOLUME', value: d.volume != null ? SM.money(d.volume) : '—', sub: 'all time on Jupiter' },
+        { label: 'PREDICTIONS', value: d.predictions ? d.predictions.toLocaleString() : (rk.all && rk.all.n ? rk.all.n.toLocaleString() : '—'), sub: d.predictions ? (d.wins_n || 0) + 'W ' + (d.losses_n || 0) + 'L' : 'per Jupiter leaderboard' },
+        { label: 'WIN RATE', value: d.winRate != null ? d.winRate.toFixed(1) + '%' : (rk.all && rk.all.wr != null ? rk.all.wr.toFixed(1) + '%' : '—'), sub: rk.month && rk.month.pnl != null ? 'month ' + SM.money(rk.month.pnl, true) + (rk.month.rank ? ' · #' + rk.month.rank : '') : 'resolved predictions' }
       ],
       followLabel: fol ? 'Following' : 'Follow', followStyle: fol ? 'background:#fff; color:#000; border:1px solid #fff' : 'background:transparent; color:#fff; border:1px solid rgba(255,255,255,.22)',
-      toggleFollow: () => { if (w) SM.toggleFollow(w, d.name); },
+      toggleFollow: () => { if (w) SM.toggleFollow(w, null); },
       rangePnl: rangePnl != null ? SM.money(rangePnl, true) : '…', rangeColor: SM.pnlColor(rangePnl || 0),
       ranges: [['1w', '1W'], ['1m', '1M'], ['3m', '3M'], ['all', 'All time']].map(([k, l]) => ({ label: l, style: S.range === k ? on : off, pick: () => this.setState({ range: k }) })),
       line: big.line, area: big.area, stroke: up ? '#14F195' : '#FF5C7A', fill: up ? 'rgba(20,241,149,.12)' : 'rgba(255,92,122,.12)',
@@ -131,7 +120,7 @@ class Component extends DCLogic {
       ],
       shareLabel: S.copied || 'Copy share link',
       share: () => { const u = location.origin + '/trader.html?w=' + w; navigator.clipboard && navigator.clipboard.writeText(u); this.setState({ copied: 'Link copied ✓' }); setTimeout(() => this.setState({ copied: '' }), 2000); },
-      status: S.err ? 'Error: ' + S.err : d.chain === 'sol' ? '◎ Live Solana data for ' + w + ' from the Jupiter Prediction API: profile, open positions and on-chain order history. Daily PnL = realized PnL from closed positions (UTC days, last 200 events).' + (d.notFound ? ' This wallet has no Jupiter prediction profile yet.' : '') : 'Live Polymarket data for ' + w + '. PnL = Polymarket economic PnL (trading + rewards), daily from /v2/user-pnl (UTC days).'
+      status: S.err ? 'Error: ' + S.err : 'Live Solana data for ' + w + ' from the Jupiter Prediction API: profile (realized PnL, volume, predictions, win rate), open positions and on-chain order history (last ' + (d.histN || 0) + ' events; links open Solscan). Daily PnL = realized PnL of closed positions by UTC day.' + (d.notFound ? ' This wallet has no Jupiter prediction profile yet.' : '')
     };
   }
 }
