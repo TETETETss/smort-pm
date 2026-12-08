@@ -224,6 +224,7 @@ async function feed(url) {
 async function search(url) {
   const q = (url.searchParams.get('q') || '').trim().replace(/^@/, '');
   if (!q) return json({ results: [] }, 60);
+  if (isSol(q)) return json({ results: [{ w: q, chain: 'sol', name: null, img: '' }] }, 300);
   if (isAddr(q)) {
     const lb = await get(`${PM}/leaderboard?time_period=all&user=${q}`, 900).catch(() => null);
     const l = pmData(lb) || {};
@@ -233,6 +234,117 @@ async function search(url) {
   const ps = (d.profiles || []).filter((p) => p.proxyWallet).map((p) => ({ w: p.proxyWallet.toLowerCase(), name: p.name || p.pseudonym, img: p.profileImage || '', exact: (p.name || '').toLowerCase() === q.toLowerCase() }));
   ps.sort((a, b) => b.exact - a.exact);
   return json({ results: ps }, 300);
+}
+
+
+// ---------- Solana (Jupiter Prediction) social layer ----------
+const isSol = (s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s || '');
+const U = (x) => (x == null || x === '' ? null : Number(x) / 1e6);
+const SOLP = { week: 'weekly', weekly: 'weekly', month: 'monthly', monthly: 'monthly', all: 'all_time', all_time: 'all_time' };
+async function solBoard(period) {
+  const d = await get(`${JUP}/leaderboards?period=${period}&metric=pnl&limit=100`, 300);
+  return (d.data || []).filter((r) => +r.realizedPnlUsd > 0).map((r, i) => ({ rank: i + 1, w: r.ownerPubkey, pnl: U(r.realizedPnlUsd), vol: U(r.totalVolumeUsd),
+    n: +r.predictionsCount || 0, wins: +r.correctPredictions || 0, losses: +r.wrongPredictions || 0, wr: parseFloat(r.winRatePct) || 0 }));
+}
+async function solSmart() {
+  const ps = ['all_time', 'monthly', 'weekly'];
+  const bs = await Promise.all(ps.map((p) => solBoard(p).catch(() => [])));
+  const m = new Map();
+  bs.forEach((b, j) => b.forEach((r) => { const x = m.get(r.w) || { w: r.w }; x[ps[j]] = r; m.set(r.w, x); }));
+  return m;
+}
+async function solLb(url) {
+  const period = SOLP[(url.searchParams.get('period') || 'weekly').toLowerCase()] || 'weekly';
+  const limit = Math.min(+url.searchParams.get('limit') || 50, 100);
+  const [rows, all] = await Promise.all([solBoard(period), period === 'all_time' ? null : solBoard('all_time').catch(() => [])]);
+  const allMap = new Map((all || rows).map((r) => [r.w, r]));
+  return json({ period, rows: rows.slice(0, limit).map((r) => Object.assign(r, { all: allMap.has(r.w) ? allMap.get(r.w).pnl : null, allRank: allMap.has(r.w) ? allMap.get(r.w).rank : null })) }, 300);
+}
+const solTrade = (t, smart) => ({ chain: 'sol', w: t.ownerPubkey, title: t.eventTitle, market: t.marketTitle, side: t.side, action: t.action, price: U(t.priceUsd), usd: U(t.amountUsd),
+  ts: t.timestamp, img: t.eventImageUrl || '', mid: t.marketId, eid: t.eventId, smart: smart && smart.has(t.ownerPubkey) ? 1 : 0 });
+function solFill(h) {
+  // one history row -> trade, only real fills
+  const filled = Number(h.filledContractsDecimal || 0), avg = U(h.avgFillPriceUsd);
+  if (!(filled > 0) || !avg) return null;
+  const mm = h.marketMetadata || {}, em = h.eventMetadata || {};
+  return { chain: 'sol', w: h.ownerPubkey, title: em.title || mm.title, market: mm.title, side: h.isYes ? 'yes' : 'no', action: h.isBuy ? 'buy' : 'sell', price: avg,
+    usd: U(h.totalCostUsd) || filled * avg, ts: h.timestamp, img: em.imageUrl || '', mid: h.marketId, eid: h.eventId, tx: h.signature, smart: 1 };
+}
+async function solFeed(url) {
+  const ws = (url.searchParams.get('w') || '').split(',').filter(isSol).slice(0, 10);
+  const smart = await solSmart().catch(() => new Map());
+  const out = [];
+  const g = await get(`${JUP}/trades`, 20).catch(() => ({ data: [] }));
+  (g.data || []).forEach((t) => out.push(solTrade(t, smart)));
+  const hs = await Promise.all(ws.map((w) => get(`${JUP}/history?ownerPubkey=${w}&start=0&end=40`, 60).catch(() => null)));
+  const seen = new Set(out.map((t) => t.w + t.ts + t.mid));
+  hs.forEach((h) => (h && h.data || []).forEach((x) => { const t = solFill(x); if (t && !seen.has(t.w + t.ts + t.mid)) { seen.add(t.w + t.ts + t.mid); out.push(t); } }));
+  out.sort((a, b) => b.ts - a.ts);
+  return json({ trades: out.slice(0, 120) }, 20);
+}
+function solPos(p) {
+  const em = p.eventMetadata || {}, mm = p.marketMetadata || {};
+  const t = em.title && mm.title && !/^(yes|no)$/i.test(mm.title) && mm.title !== em.title ? em.title + ' · ' + mm.title : (em.title || mm.title);
+  return { title: t, outcome: p.isYes ? 'Yes' : 'No', size: Number(p.contractsDecimal || 0), total: Number(p.contractsDecimal || 0), avg: U(p.avgPriceUsd), price: U(p.markPriceUsd),
+    val: U(p.valueUsd), cost: U(p.sizeUsd || p.totalCostUsd), pnl: U(p.pnlUsd), pct: p.pnlUsdPercent, last: p.updatedAt, mid: p.marketId, eid: p.eventId, icon: em.imageUrl || '', status: mm.status };
+}
+async function solTrader(url) {
+  const w = (url.searchParams.get('w') || '').trim();
+  if (!isSol(w)) return json({ error: 'w must be a Solana address' }, 10, 400);
+  const errs = [];
+  const g = (u, ttl) => get(u, ttl).catch((e) => { errs.push(e.message); return null; });
+  const [prof, pos, h1, h2, smart] = await Promise.all([
+    g(`${JUP}/profiles/${w}`, 120), g(`${JUP}/positions?ownerPubkey=${w}`, 60),
+    g(`${JUP}/history?ownerPubkey=${w}&start=0&end=100`, 120), g(`${JUP}/history?ownerPubkey=${w}&start=100&end=200`, 300),
+    solSmart().catch(() => new Map())
+  ]);
+  const p = prof || {};
+  const hist = [].concat((h1 && h1.data) || [], (h2 && h2.data) || []);
+  // realized pnl per close event -> daily cumulative curve
+  const closes = hist.filter((x) => x.realizedPnl != null && x.realizedPnl !== '').map((x) => ({ ts: x.timestamp, pnl: U(x.realizedPnl), x }));
+  closes.sort((a, b) => a.ts - b.ts);
+  const allPnl = U(p.realizedPnlUsd);
+  const seen = closes.reduce((s, c) => s + c.pnl, 0);
+  let run = (allPnl != null ? allPnl : seen) - seen; const byDay = new Map();
+  closes.forEach((c) => { run += c.pnl; byDay.set(Math.floor(c.ts / 86400) * 86400, run); });
+  const daily = [...byDay.entries()].map(([t, v]) => [t, Math.round(v * 100) / 100]);
+  if (daily.length) daily.unshift([daily[0][0] - 86400, Math.round(((allPnl != null ? allPnl : seen) - seen) * 100) / 100]);
+  const res = (c) => { const mm = c.x.marketMetadata || {}, em = c.x.eventMetadata || {}; return { title: em.title && mm.title && !/^(yes|no)$/i.test(mm.title) ? em.title + ' · ' + mm.title : (em.title || mm.title), outcome: c.x.isYes ? 'Yes' : 'No', avg: U(c.x.avgFillPriceUsd), rpnl: c.pnl, last: c.ts, total: Number(c.x.contractsDecimal || 0) }; };
+  const wins = closes.filter((c) => c.pnl > 0).sort((a, b) => b.pnl - a.pnl).slice(0, 8).map(res);
+  const losses = closes.filter((c) => c.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, 8).map(res);
+  const TYPES = { order_filled: 'TRADE', payout_claimed: 'REDEEM', position_lost: 'LOST', position_won: 'WON' };
+  const activity = hist.map((x) => {
+    const t = TYPES[x.eventType]; const f = solFill(x);
+    if (!t && !f) return null;
+    const mm = x.marketMetadata || {}, em = x.eventMetadata || {};
+    return { type: f ? 'TRADE' : t, side: x.isBuy ? 'BUY' : 'SELL', title: em.title && mm.title && !/^(yes|no)$/i.test(mm.title) ? em.title + ' · ' + mm.title : (em.title || mm.title), outcome: x.isYes ? 'Yes' : 'No',
+      size: Number(x.filledContractsDecimal || x.contractsDecimal || 0), usd: f ? f.usd : U(x.payoutAmountUsd), price: f ? f.price : null, ts: x.timestamp, tx: x.signature };
+  }).filter(Boolean);
+  const sm = smart.get(w) || {};
+  const rk = (k) => (sm[k] ? { rank: sm[k].rank, pnl: sm[k].pnl, vol: sm[k].vol } : { rank: null, pnl: null, vol: null });
+  const open = ((pos && pos.data) || []).map(solPos).sort((a, b) => (b.val || 0) - (a.val || 0));
+  return json({ chain: 'sol', w, name: null, img: '', joined: hist.length ? hist[hist.length - 1].timestamp : null,
+    allPnl, volume: U(p.totalVolumeUsd), value: U(p.totalPositionsValueUsd), trades: +p.predictionsCount || null, wins_n: +p.correctPredictions || 0, losses_n: +p.wrongPredictions || 0,
+    biggestWin: wins.length ? wins[0].rpnl : null, daily, ranks: { week: rk('weekly'), month: rk('monthly'), all: rk('all_time') },
+    open, wins, losses, activity, errors: errs, notFound: !prof }, errs.length ? 15 : 120);
+}
+async function solIndex() {
+  // positions of the top Solana prediction traders, grouped by Jupiter market (max ~45 wallets: Pages subrequest budget)
+  const smart = await solSmart();
+  const ws = [...smart.values()].map((x) => ({ w: x.w, pnl: Math.max((x.all_time || {}).pnl || 0, (x.monthly || {}).pnl || 0, (x.weekly || {}).pnl || 0) }))
+    .sort((a, b) => b.pnl - a.pnl).slice(0, 44);
+  const markets = {}, events = {};
+  for (let i = 0; i < ws.length; i += 15) {
+    const rs = await Promise.all(ws.slice(i, i + 15).map((x) => get(`${JUP}/positions?ownerPubkey=${x.w}`, 300, 2).then((d) => ({ x, d })).catch(() => null)));
+    rs.forEach((r) => r && ((r.d && r.d.data) || []).forEach((p) => {
+      if ((p.marketMetadata || {}).status && p.marketMetadata.status !== 'open') return;
+      const m = markets[p.marketId] || (markets[p.marketId] = { yes: [], no: [] });
+      const row = { w: r.x.w, chain: 'sol', smartPnl: r.x.pnl, amt: Number(p.contractsDecimal || 0), avg: U(p.avgPriceUsd), val: U(p.valueUsd), pnl: U(p.pnlUsd) };
+      m[p.isYes ? 'yes' : 'no'].push(row);
+      events[p.eventId] = (events[p.eventId] || 0) + 1;
+    }));
+  }
+  return json({ updated: Date.now(), wallets: ws.length, markets, events }, 600);
 }
 
 export async function onRequestGet(ctx) {
@@ -252,7 +364,11 @@ export async function onRequestGet(ctx) {
     else if (route === 'trader') res = await trader(url);
     else if (route === 'feed') res = await feed(url);
     else if (route === 'search') res = await search(url);
-    else res = json({ error: 'unknown route', routes: ['markets', 'battle', 'leaderboard', 'cards', 'trader', 'feed', 'search'] }, 60, 404);
+    else if (route === 'sol-lb') res = await solLb(url);
+    else if (route === 'sol-feed') res = await solFeed(url);
+    else if (route === 'sol-trader') res = await solTrader(url);
+    else if (route === 'sol-index') res = await solIndex();
+    else res = json({ error: 'unknown route', routes: ['markets', 'battle', 'leaderboard', 'cards', 'trader', 'feed', 'search', 'sol-lb', 'sol-feed', 'sol-trader', 'sol-index'] }, 60, 404);
   } catch (e) {
     return json({ error: String(e && e.message || e) }, 5, 502);
   }

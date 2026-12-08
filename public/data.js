@@ -9,6 +9,10 @@
     ['0x8a4c788f043023b8b28a762216d037e9f148532b', 'occasionalAwareness'], ['0x5a218c7ad04135830a45c41aaed7294df7809318', 'balthazar']
   ].map(function (x) { return { w: x[0], name: x[1] }; });
   SM.DEFAULTS = DEFAULTS;
+  SM.isSol = function (w) { return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w || ''); };
+  SM.norm = function (w) { w = (w || '').trim(); return SM.isSol(w) ? w : w.toLowerCase(); };
+  SM.explorer = function (w) { return SM.isSol(w) ? 'https://solscan.io/account/' + w : 'https://polymarket.com/profile/' + w; };
+  SM.chainTag = function (w) { return SM.isSol(w) ? '◎ Solana' : 'Polymarket'; };
 
   /* ---------- api ---------- */
   var memo = {};
@@ -28,9 +32,9 @@
     if (!v) { v = read('smort.follows.default') || DEFAULTS.slice(); try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
     return v;
   };
-  SM.isFollowing = function (w) { w = (w || '').toLowerCase(); return SM.follows().some(function (f) { return f.w === w; }); };
+  SM.isFollowing = function (w) { w = SM.norm(w); return SM.follows().some(function (f) { return f.w === w; }); };
   SM.setFollow = function (w, name, on) {
-    w = (w || '').toLowerCase(); var list = SM.follows().filter(function (f) { return f.w !== w; });
+    w = SM.norm(w); var list = SM.follows().filter(function (f) { return f.w !== w; });
     if (on) list.push({ w: w, name: name || null });
     try { localStorage.setItem(key(), JSON.stringify(list)); } catch (e) {}
     document.dispatchEvent(new CustomEvent('smort:follows'));
@@ -38,6 +42,20 @@
   };
   SM.toggleFollow = function (w, name) { var on = !SM.isFollowing(w); SM.setFollow(w, name, on); return on; };
   SM.followAddrs = function () { return SM.follows().map(function (f) { return f.w; }); };
+  SM.followPm = function () { return SM.followAddrs().filter(function (w) { return !SM.isSol(w); }); };
+  SM.followSol = function () { return SM.followAddrs().filter(SM.isSol); };
+  // first visit: also follow the top 5 Solana (Jupiter) traders this week
+  SM.seedSol = function () {
+    if (read('smort.solseeded')) return Promise.resolve(false);
+    return SM.api('sol-lb?period=weekly&limit=12').then(function (d) {
+      var k = key(), list = SM.follows();
+      (d.rows || []).filter(function (r) { return r.n >= 2; }).slice(0, 5).forEach(function (r) { if (!list.some(function (f) { return f.w === r.w; })) list.push({ w: r.w, name: null }); });
+      try { localStorage.setItem(k, JSON.stringify(list)); localStorage.setItem('smort.solseeded', '1'); } catch (e) {}
+      document.dispatchEvent(new CustomEvent('smort:follows'));
+      return true;
+    }).catch(function () { return false; });
+  };
+  SM.solIndex = function () { return SM.api('sol-index').catch(function () { return { markets: {}, events: {} }; }); };
 
   /* ---------- bookmarks / hidden ---------- */
   SM.store = function (name) {
@@ -75,6 +93,7 @@
   var COLORS = ['#7C5CFF', '#14F195', '#FF5C7A', '#FFB547', '#3BA7FF', '#E35DFF', '#00D1C1', '#FF7A45'];
   SM.avatar = function (img, w, name) {
     if (img) return img;
+    if (SM.isSol(w)) { var hs = 0; for (var j = 0; j < w.length; j++) hs = (hs * 31 + w.charCodeAt(j)) >>> 0; return '/avatars/a' + String(hs % 24).padStart(2, '0') + '.png'; }
     var h = 0, s = (w || name || '?'); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
     var c1 = COLORS[h % COLORS.length], c2 = COLORS[(h >> 3) % COLORS.length];
     var ch = (name && !/^0x/i.test(name) ? name[0] : (w || '?').slice(2, 3)).toUpperCase();

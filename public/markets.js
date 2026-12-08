@@ -3,7 +3,7 @@ const SORTS = ['Volume', 'Smart $', 'Consensus', 'Closing soon'];
 class Component extends DCLogic {
   constructor(p) { super(p); this.state = { filter: 'Volume', tab: 'all', cat: 'all', showHidden: false, q: '', data: {}, feed: null, err: null }; }
   componentDidMount() {
-    this.load('all'); this.loadFeed();
+    this.load('all'); this.loadFeed(); SM.seedSol();
     document.addEventListener('smort:follows', () => this.loadFeed());
     if (window.SmortWallet) SmortWallet.onChange(() => this.loadFeed());
     setInterval(() => { if (!document.hidden) { this.load(this.state.cat, true); this.loadFeed(); } }, 90000);
@@ -13,7 +13,12 @@ class Component extends DCLogic {
       .then((d) => this.setState({ data: Object.assign({}, this.state.data, { [cat]: d.events }), err: null }))
       .catch((e) => { if (!quiet) this.setState({ err: e.message }); });
   }
-  loadFeed() { const ws = SM.followAddrs(); if (!ws.length) return this.setState({ feed: [] }); SM.api('feed?per=6&w=' + ws.join(',')).then((d) => this.setState({ feed: d.trades })).catch(() => this.setState({ feed: [] })); }
+  loadFeed() {
+    const pm = SM.followPm(), sol = SM.followSol();
+    const a = pm.length ? SM.api('feed?per=6&w=' + pm.join(',')).then((d) => d.trades).catch(() => []) : Promise.resolve([]);
+    const b = sol.length ? SM.api('sol-feed?w=' + sol.join(',')).then((d) => d.trades.filter((t) => sol.indexOf(t.w) >= 0)).catch(() => []) : Promise.resolve([]);
+    Promise.all([a, b]).then(([x, y]) => this.setState({ feed: x.concat(y).sort((p, q) => q.ts - p.ts) }));
+  }
   renderVals() {
     const st = this.state, bm = SM.store('bookmarks'), hid = SM.store('hidden');
     const evs = st.data[st.cat];
@@ -31,10 +36,12 @@ class Component extends DCLogic {
     const chips = CATS.map(([label, id]) => ({ label, style: !st.showHidden && st.cat === id ? 'background:#fff; color:#000; border:1px solid #fff' : 'background:transparent; color:#E8ECE4; border:1px solid rgba(255,255,255,.14)',
       pick: () => { this.setState({ cat: id, showHidden: false }); if (!st.data[id]) this.load(id); } }));
     const perW = {}; const trades = (st.feed || []).filter((t) => (perW[t.w] = (perW[t.w] || 0) + 1) <= 2).slice(0, 14).map((t) => {
-      const buy = t.side === 'BUY', yes = !/^no$/i.test(t.outcome);
-      return { w: t.w, name: SM.name(t.name, t.w), href: 'trader.html?w=' + t.w, market: t.title, side: (t.outcome || '').toUpperCase().slice(0, 12), px: SM.cents(t.price), amt: SM.money(t.usd), ago: SM.ago(t.ts), img: SM.avatar(t.img, t.w, t.name),
+      const sol = t.chain === 'sol';
+      const buy = sol ? t.action === 'buy' : t.side === 'BUY', yes = sol ? t.side === 'yes' : !/^no$/i.test(t.outcome);
+      const side = sol ? (t.market && !/^(yes|no)$/i.test(t.market) ? (yes ? '' : 'NO ') + t.market : (yes ? 'YES' : 'NO')) : (t.outcome || '');
+      return { w: t.w, name: (sol ? '◎ ' : '') + SM.name(t.name, t.w), href: 'trader.html?w=' + t.w, market: t.title, side: side.toUpperCase().slice(0, 12), px: SM.cents(t.price), amt: SM.money(t.usd), ago: SM.ago(t.ts), img: SM.avatar(t.img && !sol ? t.img : '', t.w, t.name),
         sideStyle: yes ? 'background:rgba(20,241,149,.14); color:#14F195' : 'background:rgba(255,92,122,.14); color:#FF8BA0',
-        with: buy ? 'bought' : 'sold', withColor: buy ? '#8B95A1' : '#FFB547' };
+        with: (buy ? 'bought' : 'sold') + (sol ? ' on Jupiter' : ''), withColor: buy ? '#8B95A1' : '#FFB547' };
     });
     const on = 'background:#fff; color:#000', off = 'background:transparent; color:#8B95A1';
     const loading = !evs && !st.err;

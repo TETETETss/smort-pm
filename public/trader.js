@@ -4,7 +4,9 @@ class Component extends DCLogic {
   componentDidMount() {
     const q = (new URLSearchParams(location.search).get('w') || '').trim();
     const go = (w) => { this.setState({ w }); SM.api('trader?w=' + w).then((d) => { this.setState({ d }); document.title = 'SMORT.PM — ' + SM.name(d.name, d.w); if ((d.errors || []).some((e) => /positions/.test(e))) this.directPositions(w); }).catch((e) => this.setState({ err: e.message })); };
-    if (/^0x[0-9a-fA-F]{40}$/.test(q)) go(q.toLowerCase());
+    const goSol = (w) => { this.setState({ w }); SM.api('sol-trader?w=' + w).then((d) => { this.setState({ d }); document.title = 'SMORT.PM — ' + SM.short(w); }).catch((e) => this.setState({ err: e.message })); };
+    if (SM.isSol(q)) goSol(q);
+    else if (/^0x[0-9a-fA-F]{40}$/.test(q)) go(q.toLowerCase());
     else if (q) SM.api('search?q=' + encodeURIComponent(q)).then((r) => { const x = (r.results || []).find((p) => p.exact) || r.results[0]; if (x) go(x.w); else this.setState({ err: 'No Polymarket profile named "' + q + '"' }); }).catch((e) => this.setState({ err: e.message }));
     else go((SM.follows()[0] || SM.DEFAULTS[0]).w);
     document.addEventListener('smort:follows', () => this.forceUpdate());
@@ -93,13 +95,13 @@ class Component extends DCLogic {
       w, name: nm, pfp: SM.avatar(d.img, w, d.name), verStyle: d.verified ? '' : 'display:none',
       sub: w ? SM.short(w) + (d.joined ? ' · joined ' + SM.date(d.joined, { year: 'numeric' }).toLowerCase() : '') + (d.views ? ' · ' + d.views.toLocaleString() + ' profile views' : '') : '',
       xHref: d.x ? 'https://x.com/' + d.x : '#', xStyle: d.x ? '' : 'display:none !important;',
-      pmHref: 'https://polymarket.com/profile/' + w,
+      pmHref: SM.explorer(w), exLabel: SM.isSol(w) ? 'Open on Solscan' : 'Open on Polymarket', lbSub: SM.isSol(w) ? '◎ Jupiter Prediction (Solana) PnL leaderboards' : 'Polymarket PnL leaderboards',
       copy: () => { navigator.clipboard && navigator.clipboard.writeText(w); window.SmortWallet && SmortWallet.toast('Address copied: ' + w, 2500); },
       allPnl: d.allPnl != null ? SM.money(d.allPnl, true) : '…', allColor: SM.pnlColor(d.allPnl || 0), bestWin: d.biggestWin ? SM.money(d.biggestWin, true) : '—',
       stats: [
         { label: 'PORTFOLIO', value: d.value != null ? SM.money(d.value) : '—', sub: (d.open || []).length + (d.open && d.open.length >= 25 ? '+' : '') + ' open positions' },
         { label: 'VOLUME', value: d.volume ? SM.money(d.volume) : '—', sub: 'all time' },
-        { label: 'TRADES', value: d.trades ? d.trades.toLocaleString() : '—', sub: 'on Polymarket' },
+        { label: d.chain === 'sol' ? 'PREDICTIONS' : 'TRADES', value: d.trades ? d.trades.toLocaleString() : '—', sub: d.chain === 'sol' ? (d.wins_n || 0) + 'W ' + (d.losses_n || 0) + 'L on Jupiter' : 'on Polymarket' },
         { label: 'MONTH PNL', value: rk.month && rk.month.pnl != null ? SM.money(rk.month.pnl, true) : '—', sub: rk.month && rk.month.rank ? 'rank #' + rk.month.rank.toLocaleString() : '' }
       ],
       followLabel: fol ? 'Following' : 'Follow', followStyle: fol ? 'background:#fff; color:#000; border:1px solid #fff' : 'background:transparent; color:#fff; border:1px solid rgba(255,255,255,.22)',
@@ -129,7 +131,7 @@ class Component extends DCLogic {
       ],
       shareLabel: S.copied || 'Copy share link',
       share: () => { const u = location.origin + '/trader.html?w=' + w; navigator.clipboard && navigator.clipboard.writeText(u); this.setState({ copied: 'Link copied ✓' }); setTimeout(() => this.setState({ copied: '' }), 2000); },
-      status: S.err ? 'Error: ' + S.err : 'Live Polymarket data for ' + w + '. PnL = Polymarket economic PnL (trading + rewards), daily from /v2/user-pnl (UTC days).'
+      status: S.err ? 'Error: ' + S.err : d.chain === 'sol' ? '◎ Live Solana data for ' + w + ' from the Jupiter Prediction API: profile, open positions and on-chain order history. Daily PnL = realized PnL from closed positions (UTC days, last 200 events).' + (d.notFound ? ' This wallet has no Jupiter prediction profile yet.' : '') : 'Live Polymarket data for ' + w + '. PnL = Polymarket economic PnL (trading + rewards), daily from /v2/user-pnl (UTC days).'
     };
   }
 }

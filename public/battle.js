@@ -1,17 +1,21 @@
 const BIGP = [[60, 40, 120], [0, 0, 70], [0, 118, 76], [176, 8, 64], [184, 98, 88], [120, 150, 54], [90, 0, 46]];
 class Component extends DCLogic {
-  constructor(p) { super(p); this.state = { ticket: null, b: null, err: null }; }
+  constructor(p) { super(p); this.state = { ticket: null, b: null, err: null, sol: null }; }
   componentDidMount() {
     const id = new URLSearchParams(location.search).get('m') || 'POLY-7287077';
     const load = () => SM.api('battle?m=' + encodeURIComponent(id)).then((b) => this.setState({ b, err: null })).catch((e) => this.setState({ err: e.message }));
     load(); setInterval(() => { if (!document.hidden) load(); }, 60000);
+    this.mid = id; SM.solIndex().then((x) => this.setState({ sol: x }));
     document.addEventListener('smort:follows', () => this.forceUpdate());
   }
   renderVals() {
     const t = this.state.ticket, b = this.state.b, L = window.SmortTrade ? SmortTrade.view() : { meta: '', title: 'Loading market…', yesNow: '…', noNow: '…', yesX: '50%', noX: '50%', amt: '10', est: () => '…' };
-    const H = (b && b.holders) || { yes: [], no: [] };
+    const H0 = (b && b.holders) || { yes: [], no: [] };
+    const SH = (this.state.sol && this.state.sol.markets && this.state.sol.markets[this.mid]) || { yes: [], no: [] };
+    const solRows = (a) => a.map((x) => Object.assign({}, x, { name: null, img: '', rank: null, sol: true }));
+    const H = { yes: solRows(SH.yes).concat(H0.yes), no: solRows(SH.no).concat(H0.no) };
     const fol = new Set(SM.followAddrs());
-    const tag = (x) => { const f = fol.has(x.w.toLowerCase()); return { followed: f, smart: !!x.rank || f }; };
+    const tag = (x) => { const f = fol.has(SM.norm(x.w)); return { followed: f, smart: !!x.rank || !!x.sol || f }; };
     const enrich = (arr) => arr.map((x) => Object.assign({}, x, tag(x)));
     const yesAll = enrich(H.yes), noAll = enrich(H.no);
     const smartOf = (a) => a.filter((x) => x.smart);
@@ -29,8 +33,10 @@ class Component extends DCLogic {
     const bal = (label, meta, src, y, n) => { const tot = y + n, p = tot ? Math.round(y / tot * 100) : 0;
       return { label, meta: meta + ' · ' + SM.money(tot), src, yesW: tot ? Math.max(p, 4) + '%' : '0%', yesTxt: tot ? 'YES ' + p + '%' + (p >= 15 ? ' · ' + SM.money(y) : '') : '', noTxt: tot ? 'NO ' + (100 - p) + '%' + (100 - p >= 15 ? ' · ' + SM.money(n) : '') : 'no holders' }; };
     const fy = yesAll.filter((x) => x.followed), fn = noAll.filter((x) => x.followed);
+    const sy = ys.filter((x) => x.sol), sn = ns.filter((x) => x.sol);
     const balances = [
-      bal('Smart money', (ys.length + ns.length) + ' top-1,000 PnL wallets', 'POLYMARKET', yv, nv),
+      bal('◎ Solana top traders', (sy.length + sn.length) + ' Jupiter wallets' + (this.state.sol ? '' : ' (loading)'), 'JUPITER · SOLANA', sum(sy, 'val'), sum(sn, 'val')),
+      bal('Smart money', (ys.length + ns.length) + ' top PnL wallets', 'POLYMARKET + JUPITER', yv, nv),
       bal('Traders you follow', (fy.length + fn.length) + ' wallets', 'FOLLOWING', sum(fy, 'val'), sum(fn, 'val')),
       bal('Top holders', (yesAll.length + noAll.length) + ' largest wallets', 'POLYMARKET', sum(yesAll, 'val'), sum(noAll, 'val'))
     ];
@@ -42,7 +48,7 @@ class Component extends DCLogic {
       const base = smart.length ? smart : all;
       const sv = sum(base, 'val'), pnl = sum(base, 'pnl'), av = wavg(base);
       const rows = base.slice().sort((a, c) => (c.val || 0) - (a.val || 0)).slice(0, 8).map((x) => Object.assign(person(x), {
-        addr: SM.short(x.w), tag: (x.followed ? '★ following · ' : '') + (x.rank ? 'PnL rank #' + x.rank : SM.short(x.w)), tagColor: x.followed ? '#FFB547' : '#7D7692',
+        addr: SM.short(x.w), tag: (x.followed ? '★ following · ' : '') + (x.sol ? '◎ Solana · Jupiter top trader' : x.rank ? 'PnL rank #' + x.rank : SM.short(x.w)), tagColor: x.followed ? '#FFB547' : '#7D7692',
         value: SM.money(x.val), size: SM.money(x.amt).replace('$', ''), avg: SM.cents(x.avg), pct: sv ? Math.round((x.val || 0) / sv * 100) + '%' : '—', pnl: SM.money(x.pnl, true), pnlColor: SM.pnlColor(x.pnl || 0) }));
       const now = nowMicro != null ? Number(nowMicro) / 1e6 : null;
       return { title, color, meta: SM.money(sv) + ' · ' + base.length + (smart.length ? ' smart' : ' top holders'),
@@ -59,7 +65,7 @@ class Component extends DCLogic {
     return {
       yesBig: cl(ys.length ? ys : yesAll, '#14F195', false), noBig: cl(ns.length ? ns : noAll, '#FF5C7A', true), h,
       balances, balHead: sp == null ? (b ? 'No smart money in the top holders yet' : '') : 'Smart money backs ' + (sp >= 50 ? 'YES · ' + sp + '%' : 'NO · ' + (100 - sp) + '%'), balColor: sp != null && sp >= 50 ? '#14F195' : '#FF8BA0',
-      balNote: 'Smart = wallets in the top 1,000 all-time PnL on Polymarket (the liquidity behind this Jupiter market). Top holders = the 60 largest YES and NO wallets. Values at the current Polymarket bid.',
+      balNote: '◎ Solana top traders = the most profitable wallets on the Jupiter Prediction leaderboard (weekly, monthly, all-time) holding this exact market. Smart = those plus the top 1,000 all-time PnL wallets on Polymarket (the liquidity behind this Jupiter market). Top holders = the 60 largest YES and NO wallets.',
       sides, trades, tradesNote: 'Polymarket fills on this market, $100+, newest first',
       ticketOpen: !!t, ticketSide: t === 'no' ? 'NO' : 'YES', ticketColor: t === 'no' ? 'color:#FF8BA0' : 'color:#14F195',
       ticketShares: L.est(t), ticketPrice: t === 'no' ? L.noNow : L.yesNow, ticketAmt: L.amt, ticketSideLc: t === 'no' ? 'no' : 'yes',

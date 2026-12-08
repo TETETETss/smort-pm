@@ -42,7 +42,7 @@ input::placeholder{color:#7D7692}
       <label style="flex:1; min-width:0; display:flex; align-items:center; gap:12px; padding:0 14px; height:40px; border-radius:12px; background:rgba(0,0,0,.4)">
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8B95A1" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
         <span style="position:absolute; left:-9999px">Search wallet</span>
-        <input type="search" name="q" data-keep="tsearch" value="{{q}}" onInput="{{onQ}}" placeholder="Search Polymarket username or 0x wallet to follow" style="flex:1; min-width:0; background:transparent; border:0; outline:none; color:#fff; font-size:15px; font-family:Figtree">
+        <input type="search" name="q" data-keep="tsearch" value="{{q}}" onInput="{{onQ}}" placeholder="Paste a Solana wallet, or search a Polymarket username / 0x wallet" style="flex:1; min-width:0; background:transparent; border:0; outline:none; color:#fff; font-size:15px; font-family:Figtree">
       </label>
       <button type="submit" style="height:40px; padding:0 20px; border-radius:12px; border:0; background:#fff; color:#000; font-weight:700; font-size:14px; cursor:pointer">Look up</button>
     </form>
@@ -81,7 +81,7 @@ input::placeholder{color:#7D7692}
     <sc-if value="{{empty}}" hint-placeholder-val="{{ false }}">
       <div style="margin-top:24px; padding:48px; border-radius:24px; border:1px dashed rgba(255,255,255,.15); text-align:center">
         <div style="font-family:Figtree; font-size:18px; font-weight:700">You're not following anyone yet</div>
-        <p style="margin:8px 0 0; color:#8B95A1; font-size:13px">Follow traders from Discover or search any Polymarket username; their new trades show up on Home and Markets.</p>
+        <p style="margin:8px 0 0; color:#8B95A1; font-size:13px">Follow top Solana traders from Discover, or paste any Solana wallet; their new Jupiter trades show up on Home and Markets.</p>
         <button onClick="{{tabTop}}" style="margin-top:18px; height:44px; padding:0 22px; border-radius:999px; border:0; background:#fff; color:#000; font-weight:700; cursor:pointer">See top traders</button>
       </div>
     </sc-if>
