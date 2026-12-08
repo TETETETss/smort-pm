@@ -19,6 +19,7 @@ npm run dev
 
 ## Deploy
 Pushes to `main` deploy via GitHub Actions (needs repo secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`).
+Auto-deploy enabled Dec 8 2026.
 
 ## Editing
 Always `git pull` before making changes; more than one editor pushes to `main`.
