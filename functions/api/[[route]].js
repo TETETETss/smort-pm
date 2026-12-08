@@ -308,6 +308,7 @@ async function solTrader(url) {
   let run = (allPnl != null ? allPnl : seen) - seen; const byDay = new Map();
   closes.forEach((c) => { run += c.pnl; byDay.set(Math.floor(c.ts / 86400) * 86400, run); });
   const daily = [...byDay.entries()].map(([t, v]) => [t, Math.round(v * 100) / 100]);
+  if (daily.length < 3) daily.length = 0;
   if (daily.length) daily.unshift([daily[0][0] - 86400, Math.round(((allPnl != null ? allPnl : seen) - seen) * 100) / 100]);
   const res = (c) => { const mm = c.x.marketMetadata || {}, em = c.x.eventMetadata || {}; return { title: em.title && mm.title && !/^(yes|no)$/i.test(mm.title) ? em.title + ' · ' + mm.title : (em.title || mm.title), outcome: c.x.isYes ? 'Yes' : 'No', avg: U(c.x.avgFillPriceUsd), rpnl: c.pnl, last: c.ts, total: Number(c.x.contractsDecimal || 0) }; };
   const wins = closes.filter((c) => c.pnl > 0).sort((a, b) => b.pnl - a.pnl).slice(0, 8).map(res);

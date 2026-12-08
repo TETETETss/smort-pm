@@ -28,7 +28,7 @@ class Component extends DCLogic {
     const span = { '1w': 7, '1m': 30, '3m': 90, 'all': 1e9 }[S.range];
     const pts = daily.length ? daily.slice(Math.max(0, daily.length - 1 - span)) : [];
     const vals = pts.map((p) => p[1]);
-    const rangePnl = vals.length ? (S.range === 'all' ? vals[vals.length - 1] : vals[vals.length - 1] - vals[0]) : null;
+    const rangePnl = vals.length ? (S.range === 'all' ? vals[vals.length - 1] : vals[vals.length - 1] - vals[0]) : (S.range === 'all' && d.allPnl != null ? d.allPnl : null);
     const big = SM.spark(vals, 1000, 220);
     const up = (rangePnl || 0) >= 0;
     // ---- daily pnl map (UTC day) ----
